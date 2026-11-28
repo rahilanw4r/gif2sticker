@@ -1,18 +1,26 @@
 # Privacy
 
-Gif2Sticker is designed to keep imported media on the user's device.
+Gif2Sticker is designed for local media processing.
 
-## Current implementation
-- Media selected through Android's system picker is copied into the app's private internal storage.
-- The app does not upload imported files.
+## Local files
+- Imported media and converted stickers are stored in the app's private internal storage.
 - The app does not require an account.
-- The app does not include analytics or advertising SDKs.
-- The app stores local media filenames, MIME types, paths, and file sizes.
+- The app does not include advertising or analytics SDKs.
+- Local media is not uploaded to a Gif2Sticker-operated server.
 
-## Planned network features
-X post media extraction is not implemented yet. When introduced, it will require network access to retrieve publicly accessible media. The app must disclose network behavior and must not bypass authentication, DRM, or access restrictions.
+## X post downloader
+When you paste an X post URL:
+- The post ID is requested from the public FxTwitter API at `api.fxtwitter.com`.
+- The app downloads the media URL returned by that service directly to your device.
+- The third-party API and media host receive the network request and may process standard connection metadata such as IP address and user-agent.
+- The app currently downloads the first media item it can resolve from the post.
 
-## Data control
-Users can delete imported media from the in-app library. Uninstalling the app removes its private application data under normal Android behavior.
+FxTwitter is a third-party service and is not operated by Gif2Sticker. Its availability, policies, and API behavior may change. Do not use the downloader to violate copyright, privacy, or platform terms.
 
-This document describes the current development build and will be updated as features are added.
+## Permissions
+- Internet: required only for public X post lookup and media download.
+- Media access: the Android system picker grants access only to media the user selects.
+
+## Data deletion
+Delete imported items or stickers in the app to remove their local files. Uninstalling the app removes its private app data.
+
