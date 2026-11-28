@@ -56,7 +56,10 @@ object AnimatedStickerEngine {
                         encoderClass.getMethod("close").invoke(encoder)
                     }
                     lastSize = output.length()
-                    if (lastSize in 1..MAX_BYTES) return output
+                    if (lastSize in 1..MAX_BYTES) {
+                        validateAnimatedWebp(output, frames.size)
+                        return output
+                    }
                 }
             } finally {
                 frames.forEach { if (!it.isRecycled) it.recycle() }
@@ -83,6 +86,36 @@ object AnimatedStickerEngine {
             }
         }
         return 1_000
+    }
+
+    /**
+     * Reject a still WebP even if the muxer returned success. WhatsApp needs
+     * a RIFF WebP container with ANIM plus at least two ANMF frame chunks.
+     */
+    private fun validateAnimatedWebp(file: File, expectedFrames: Int) {
+        val bytes = file.readBytes()
+        require(bytes.size >= 30 &&
+            String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP"
+        ) { "The encoder did not produce a valid WebP file." }
+
+        var offset = 12
+        var hasAnimationHeader = false
+        var frameCount = 0
+        while (offset + 8 <= bytes.size) {
+            val type = String(bytes, offset, 4, Charsets.US_ASCII)
+            val length = (bytes[offset + 4].toLong() and 0xff) or
+                ((bytes[offset + 5].toLong() and 0xff) shl 8) or
+                ((bytes[offset + 6].toLong() and 0xff) shl 16) or
+                ((bytes[offset + 7].toLong() and 0xff) shl 24)
+            if (length < 0 || offset + 8L + length > bytes.size) break
+            if (type == "ANIM") hasAnimationHeader = true
+            if (type == "ANMF") frameCount++
+            offset += 8 + length.toInt() + (length.toInt() and 1)
+        }
+        require(hasAnimationHeader && frameCount >= 2 && frameCount == expectedFrames) {
+            "The encoder produced a still image instead of an animated WebP. Please retry with another GIF or video."
+        }
     }
 
     private fun isGifSignature(file: File): Boolean = runCatching {
