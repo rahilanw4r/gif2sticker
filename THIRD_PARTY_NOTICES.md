@@ -1,23 +1,20 @@
 # Third-party notices
 
-## android-webp-encoder
+## android-gif-drawable
 
-Portions of the animated WebP muxer are adapted from [b4rtaz/android-webp-encoder](https://github.com/b4rtaz/android-webp-encoder).
+Gif2Sticker uses the Android GIF Drawable library for animated GIF decoding:
+https://github.com/koral--/android-gif-drawable
 
-Copyright (c) Bartlomiej Tadych.
+## webp-android
 
-Licensed under the MIT License:
+Gif2Sticker uses the webp-android library by Udara Wanasinghe for animated WebP encoding:
+https://github.com/UdaraWanasinghe/webp-android
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The library is licensed under the MIT License. Its native codec bundles libwebp, which is distributed under the BSD-style license included with the upstream project.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+## FxTwitter
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+The optional X post downloader uses the public FxTwitter API:
+https://github.com/FxEmbed/FxEmbed
+
+X post downloads depend on this third-party service and are not guaranteed for private, deleted, restricted, or unsupported posts.
