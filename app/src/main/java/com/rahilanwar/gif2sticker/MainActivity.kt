@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -59,7 +60,8 @@ class MainActivity : ComponentActivity() {
                         convert = ::convertToSticker,
                         deleteMedia = ::deleteMedia,
                         deleteSticker = ::deleteSticker,
-                        shareSticker = ::shareSticker
+                        shareSticker = ::shareSticker,
+                        addToWhatsApp = ::addToWhatsApp
                     )
                 }
             }
@@ -206,6 +208,21 @@ class MainActivity : ComponentActivity() {
         val sticker = StickerItem(item.name, output.absolutePath, output.length())
         withContext(Dispatchers.Main) { saveStickers(loadStickers().reversed() + sticker) }
         sticker
+    }
+
+    private fun addToWhatsApp() {
+        if (loadStickers().size < 3) {
+            Toast.makeText(this, "Create at least 3 stickers first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
+            putExtra("sticker_pack_id", "personal_library")
+            putExtra("sticker_pack_authority", "$packageName.stickercontentprovider")
+            putExtra("sticker_pack_name", "My Stickers")
+        }
+        try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, "WhatsApp is not installed or does not support sticker import.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun deleteMedia(item: MediaItem) {
