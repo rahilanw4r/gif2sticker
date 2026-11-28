@@ -113,12 +113,32 @@ object AnimatedStickerEngine {
                 retriever.setDataSource(file.absolutePath)
                 repeat(count) { index ->
                     val timeUs = (index * duration / count).toLong() * 1_000L
-                    val bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                        ?: error("Could not decode video frame.")
+                    // Some Android vendor decoders fail with OPTION_CLOSEST on
+                    // downloaded X MP4s. Try sync-frame extraction first, then
+                    // closest/previous sync frames, and finally time zero.
+                    val timestamps = listOf(timeUs, 0L).distinct()
+                    var bitmap: Bitmap? = null
+                    for (timestamp in timestamps) {
+                        bitmap = runCatching {
+                            retriever.getFrameAtTime(timestamp, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }.getOrNull()
+                        if (bitmap != null) break
+                    }
+                    if (bitmap == null) {
+                        bitmap = runCatching {
+                            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        }.getOrNull()
+                    }
+                    if (bitmap == null) {
+                        bitmap = runCatching {
+                            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC)
+                        }.getOrNull()
+                    }
+                    val decoded = bitmap ?: error("Android could not decode this video. Try importing an MP4 or downloading the post again.")
                     try {
-                        frames.add(centerCrop(bitmap))
+                        frames.add(centerCrop(decoded))
                     } finally {
-                        bitmap.recycle()
+                        decoded.recycle()
                     }
                 }
             } finally {
