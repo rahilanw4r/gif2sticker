@@ -54,6 +54,11 @@ public class WebpContainerReader {
 				return readAnmf();
 			if (isFourCc(fcc, 'A', 'L', 'P', 'H'))
 				return readAlph();
+			if (isFourCc(fcc, 'I', 'C', 'C', 'P')) {
+				int metadataSize = readUInt32();
+				readPayload(metadataSize);
+				return read();
+			}
 
 			throw new IOException(String.format("Not supported FourCC: %c.%c.%c.%c.",
 					fcc[0], fcc[1], fcc[2], fcc[3]));
