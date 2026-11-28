@@ -40,15 +40,20 @@ object AnimatedStickerEngine {
                 val frameDuration = (duration / frames.size).coerceAtLeast(20)
                 for (quality in qualities) {
                     output.delete()
-                    val encoder = com.n4no.webpencoder.webp.graphics.WebpBitmapEncoder(output)
+                    // Load the vendored Java muxer reflectively. This avoids a
+                    // Kotlin/Javac mixed-source symbol-resolution issue while
+                    // keeping the encoder bundled in this app.
+                    val encoderClass = Class.forName("com.n4no.webpencoder.webp.graphics.WebpBitmapEncoder")
+                    val encoder = encoderClass.getConstructor(File::class.java).newInstance(output)
                     try {
-                        encoder.setLoops(0)
+                        encoderClass.getMethod("setLoops", Int::class.javaPrimitiveType).invoke(encoder, 0)
                         frames.forEach { frame ->
-                            encoder.setDuration(frameDuration)
-                            encoder.writeFrame(frame, quality)
+                            encoderClass.getMethod("setDuration", Int::class.javaPrimitiveType).invoke(encoder, frameDuration)
+                            encoderClass.getMethod("writeFrame", Bitmap::class.java, Int::class.javaPrimitiveType)
+                                .invoke(encoder, frame, quality)
                         }
                     } finally {
-                        encoder.close()
+                        encoderClass.getMethod("close").invoke(encoder)
                     }
                     lastSize = output.length()
                     if (lastSize in 1..MAX_BYTES) return output
