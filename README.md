@@ -1,79 +1,105 @@
 # Gif2Sticker
 
-Turn GIFs and short videos into animated stickers for WhatsApp.
+An Android application project for turning GIFs and short videos into animated WhatsApp stickers.
 
-Gif2Sticker is an Android-first project focused on making it easy to bring animations from X posts or local media into WhatsApp. The goal is a simple workflow: import, edit, convert, preview, and share or add the result to WhatsApp.
+> **Status: Early development.** The Android foundation and local media library are implemented. Animated WebP conversion, X post extraction, editing tools, and WhatsApp sticker-pack integration are not implemented yet.
 
-> **Project status: Early development / planning.** The application is not ready to install yet. Features below describe the intended roadmap, not functionality that is already available.
+## Current functionality
+
+- Native Android app built with Kotlin and Jetpack Compose.
+- Import images and videos through Android's system file picker.
+- Copy imported media into app-private storage.
+- Persist a local media library across app restarts.
+- Share imported media through Android's share sheet.
+- Delete imported media from the local library.
+- Automated debug APK builds through GitHub Actions.
 
 ## Planned features
 
-- Import media from your device (GIF and supported video formats).
-- Paste a public X post URL and extract its available media.
-- Convert animations to animated WebP.
-- Crop and trim animations before conversion.
-- Compress output to meet WhatsApp sticker constraints.
-- Preview the result before exporting.
-- Keep a local library of converted stickers.
-- Share individual sticker files through Android's share sheet where supported.
-- Create and maintain a WhatsApp sticker pack using WhatsApp's official sticker integration.
+- Public X post URL media extraction, subject to platform access and availability.
+- GIF and video trimming, cropping, and preview.
+- Animated WebP sticker conversion and size optimization.
+- Permanent sticker library with search and organization.
+- WhatsApp-compatible sticker packs using the official integration.
+- Individual sticker sharing where supported by Android and WhatsApp.
 
-## How it is intended to work
+The local media library is not yet a converted-sticker library. Do not treat the current build as a completed sticker converter.
 
-1. Import a GIF/video or paste an X post URL.
-2. Select the animation and adjust crop or duration.
-3. Convert and optimize it as an animated WebP sticker.
-4. Preview the result.
-5. Share the sticker or add it through a WhatsApp-compatible sticker pack flow.
+## Technology
 
-**Important:** WhatsApp controls how stickers are imported into its collection. A third-party app cannot silently write arbitrary individual stickers into WhatsApp's private sticker library. The app will use supported Android sharing and WhatsApp sticker-pack integration paths; availability can vary by WhatsApp version and device.
+- Kotlin and Jetpack Compose
+- Android SDK 35, minimum SDK 24
+- Gradle Kotlin DSL
+- GitHub Actions for CI and APK artifacts
 
-## Sticker format
+## Build locally
 
-The app will target WhatsApp's published sticker requirements. These requirements can change, so implementation will validate against the current official documentation rather than relying on hard-coded assumptions.
+Requirements: JDK 17, Android SDK Platform 35, Android Build Tools 35.0.0, and Gradle 8.9.
 
-- Sticker canvas: 512 × 512 pixels.
-- Animated sticker format: WebP.
-- Animated sticker file-size target: no more than 500 KB.
-- Animation duration target: no more than 10 seconds.
-- WhatsApp sticker packs: 3–30 stickers per pack.
+```bash
+gradle testDebugUnitTest
+gradle assembleDebug
+```
 
-See the [WhatsApp Stickers repository](https://github.com/WhatsApp/stickers) for the official sample implementation and integration guidance.
+Debug APK output:
 
-## Planned technology
+`app/build/outputs/apk/debug/app-debug.apk`
 
-- **Kotlin** — Android application development.
-- **Jetpack Compose** — user interface.
-- **Room** — local sticker library and metadata.
-- **FFmpeg / Android media APIs** — media processing, subject to licensing and Android compatibility review.
-- **Animated WebP encoding** — sticker output.
-- **GitHub Actions** — automated Android builds and release APK artifacts.
+The debug build uses a separate application ID suffix (`.debug`) so it can coexist with a release installation.
 
-The final dependency choices will be documented as implementation progresses.
+## Download a debug APK
 
-## Building
+1. Open the repository's [Actions](https://github.com/rahilanw4r/gif2sticker/actions) page.
+2. Select the latest successful **Android CI** run.
+3. Download the `Gif2Sticker-debug` artifact.
+4. Extract the ZIP and install the APK on an Android device.
 
-The Android project and Gradle build instructions will be added as the application scaffold is implemented. At this planning stage, there is no installable APK.
+## GitHub Actions release signing
+
+The release workflow runs when a tag matching `v*` is pushed or when manually dispatched. It requires a signing keystore stored in GitHub Actions Secrets.
+
+Create a dedicated release keystore and keep a secure offline backup. Never commit the keystore or its passwords.
+
+Add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `ANDROID_KEYSTORE_BASE64` — Base64-encoded keystore file.
+- `ANDROID_KEYSTORE_PASSWORD` — keystore password.
+- `ANDROID_KEY_ALIAS` — key alias.
+- `ANDROID_KEY_PASSWORD` — key password.
+
+On a trusted computer, encode the keystore as a single-line Base64 value, for example:
+
+```bash
+base64 -w 0 release-key.jks
+```
+
+Copy the output directly into the `ANDROID_KEYSTORE_BASE64` secret. Do not paste it into source code, issues, or chat.
+
+After configuring all four secrets, create and push a version tag:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow builds and verifies a signed release APK, calculates its SHA-256 checksum, and publishes both to a GitHub Release. Preserve the same keystore for every future update; changing signing keys prevents normal in-place updates for existing installs.
 
 ## Privacy
 
-The intended design is local-first:
+Imported media is copied into the app's private internal storage. The current app does not upload media, require an account, or include analytics or advertising SDKs. X URL extraction is not implemented and will require network access when added.
 
-- Imported media and converted stickers should remain on the device by default.
-- No account or cloud storage should be required for core conversion.
-- X URL extraction may contact X or media-hosting infrastructure to retrieve publicly accessible media.
-- The app should clearly explain any network requests and request only the permissions it needs.
+See [PRIVACY.md](PRIVACY.md).
 
-## Copyright and responsible use
+## WhatsApp integration note
 
-Only download, convert, and share media that you have the right to use. Respect the original creator's rights and the terms of the platforms where content is hosted. X media extraction will be limited to publicly accessible content and may not work for protected, deleted, age-restricted, or otherwise inaccessible posts.
+WhatsApp controls how stickers are added to its collection. Third-party apps cannot silently write arbitrary individual stickers into WhatsApp's private sticker library. The project will use supported sharing mechanisms and the [official WhatsApp sticker sample](https://github.com/WhatsApp/stickers).
 
-WhatsApp is a trademark of WhatsApp LLC. X is a trademark of X Corp. Gif2Sticker is an independent project and is not affiliated with, endorsed by, or sponsored by either company.
+## Responsible use
+
+Only download, convert, and share media that you have the right to use. Respect creator rights and platform terms. Extraction will not bypass authentication, DRM, or access restrictions.
+
+WhatsApp and X are trademarks of their respective owners. Gif2Sticker is an independent project and is not affiliated with or endorsed by them.
 
 ## Contributing
 
-Contributions, bug reports, and feature suggestions are welcome. Please open an issue before starting substantial changes so the proposed approach can be discussed.
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md). The project is licensed under the [MIT License](LICENSE).
