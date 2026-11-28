@@ -98,17 +98,44 @@ class MainActivity : ComponentActivity() {
     }.reversed()
 
     private fun copyImportedMedia(uri: Uri): MediaItem {
-        val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-        require(mime.startsWith("image/") || mime.startsWith("video/")) { "Choose an image, GIF, or video." }
         val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Imported media"
-        val ext = name.substringAfterLast('.', "bin").lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "bin"
+        val providerMime = contentResolver.getType(uri)?.lowercase().orEmpty()
+        val guessedMime = guessMime(name)
+        val mime = if (providerMime.startsWith("image/") || providerMime.startsWith("video/")) providerMime else guessedMime
+        require(mime.startsWith("image/") || mime.startsWith("video/")) {
+            "Unsupported file type. Choose a GIF, image, MP4, or WebM video."
+        }
+        val ext = name.substringAfterLast('.', "bin").lowercase()
+            .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: when {
+                mime == "image/gif" -> "gif"
+                mime.startsWith("video/") -> "mp4"
+                mime == "image/png" -> "png"
+                mime == "image/jpeg" -> "jpg"
+                else -> "bin"
+            }
         val target = File(File(filesDir, "media").apply { mkdirs() }, "source_${System.currentTimeMillis()}.$ext")
-        contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use(input::copyTo) }
-            ?: error("Could not read this file.")
-        val item = MediaItem(name, target.absolutePath, mime, target.length())
-        saveMedia(loadMedia().reversed() + item)
-        return item
+        try {
+            contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use(input::copyTo) }
+                ?: error("Could not read this file.")
+            // Providers sometimes report GIFs as application/octet-stream. Detect
+            // the file signature as a final fallback instead of rejecting them.
+            val detectedMime = detectMediaMime(target)
+            val finalMime = when {
+                mime.startsWith("image/") || mime.startsWith("video/") -> mime
+                detectedMime != null -> detectedMime
+                else -> mime
+            }
+            require(finalMime.startsWith("image/") || finalMime.startsWith("video/")) {
+                "This file is not a supported GIF, image, or video."
+            }
+            val item = MediaItem(name, target.absolutePath, finalMime, target.length())
+            saveMedia(loadMedia().reversed() + item)
+            return item
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
     }
 
     private suspend fun downloadXMedia(postUrl: String): MediaItem = withContext(Dispatchers.IO) {
@@ -370,6 +397,18 @@ private fun Gif2StickerHome(
             }
         }
     }
+}
+
+private fun detectMediaMime(file: File): String? {
+    val header = ByteArray(16)
+    val count = file.inputStream().use { it.read(header) }
+    if (count >= 6 && String(header, 0, 6, Charsets.US_ASCII) in listOf("GIF87a", "GIF89a")) return "image/gif"
+    if (count >= 8 && header.take(8).map { it.toInt() and 0xff } == listOf(137, 80, 78, 71, 13, 10, 26, 10)) return "image/png"
+    if (count >= 3 && header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() && header[2] == 0xff.toByte()) return "image/jpeg"
+    if (count >= 12 && String(header, 0, 4, Charsets.US_ASCII) == "RIFF" && String(header, 8, 4, Charsets.US_ASCII) == "WEBP") return "image/webp"
+    if (count >= 8 && String(header, 4, 4, Charsets.US_ASCII) == "ftyp") return "video/mp4"
+    if (count >= 4 && header[0] == 0x1a.toByte() && header[1] == 0x45.toByte() && header[2] == 0xdf.toByte() && header[3] == 0xa3.toByte()) return "video/webm"
+    return null
 }
 
 private fun guessMime(path: String): String = when (File(path).extension.lowercase()) {
