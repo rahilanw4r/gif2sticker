@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import java.io.File
 import java.text.DecimalFormat
 
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("gif2sticker_library", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(
@@ -64,7 +66,7 @@ class MainActivity : ComponentActivity() {
 
     private fun loadMedia(): List<MediaItem> = readItems("media_items").mapNotNull {
         val path = it.optString("path")
-        if (File(path).isFile) MediaItem(it.optString("name"), path, it.optString("mime"), File(path).length()) else null
+        if (File(path).isFile) MediaItem(it.optString("name"), path, it.optString("mime", guessMime(path)), File(path).length()) else null
     }.reversed()
 
     private fun loadStickers(): List<StickerItem> = readItems("stickers").mapNotNull {
@@ -79,7 +81,7 @@ class MainActivity : ComponentActivity() {
 
     private fun saveItems(key: String, items: List<Pair<String, String>>) {
         val array = org.json.JSONArray()
-        items.forEach { (name, path) -> array.put(org.json.JSONObject().put("name", name).put("path", path)) }
+        items.forEach { (name, path) -> array.put(org.json.JSONObject().put("name", name).put("path", path).put("mime", guessMime(path))) }
         preferences.edit().putString(key, array.toString()).apply()
     }
 
@@ -279,4 +281,16 @@ private fun formatBytes(bytes: Long): String {
     val kb = bytes / 1024.0
     if (kb < 1024) return "${DecimalFormat("0.0").format(kb)} KB"
     return "${DecimalFormat("0.0").format(kb / 1024.0)} MB"
+}
+
+
+private fun guessMime(path: String): String = when (File(path).extension.lowercase()) {
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "png" -> "image/png"
+    "jpg", "jpeg" -> "image/jpeg"
+    "mp4", "m4v" -> "video/mp4"
+    "webm" -> "video/webm"
+    "3gp" -> "video/3gpp"
+    else -> "application/octet-stream"
 }
