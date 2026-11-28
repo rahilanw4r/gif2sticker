@@ -52,5 +52,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("pl.droidsonroids.gif:android-gif-drawable:1.2.29")
+    implementation("com.aureusapps.android:webp-android:1.1.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
