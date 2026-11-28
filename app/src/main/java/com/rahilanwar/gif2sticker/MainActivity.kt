@@ -103,9 +103,8 @@ class MainActivity : ComponentActivity() {
         val providerMime = contentResolver.getType(uri)?.lowercase().orEmpty()
         val guessedMime = guessMime(name)
         val mime = if (providerMime.startsWith("image/") || providerMime.startsWith("video/")) providerMime else guessedMime
-        require(mime.startsWith("image/") || mime.startsWith("video/")) {
-            "Unsupported file type. Choose a GIF, image, MP4, or WebM video."
-        }
+        // Do not reject generic provider MIME types yet. Some document pickers
+        // expose GIFs as application/octet-stream; inspect the copied bytes below.
         val ext = name.substringAfterLast('.', "bin").lowercase()
             .takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: when {
                 mime == "image/gif" -> "gif"
