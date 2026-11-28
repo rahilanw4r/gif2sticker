@@ -7,34 +7,40 @@ import android.graphics.Movie
 import android.graphics.Paint
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
-import android.os.Build
-import com.n4no.webpencoder.webp.graphics.WebpBitmapEncoder
 import java.io.File
+import java.io.IOException
 
 /**
- * Local animated WebP pipeline. Frames are normalized to 512x512 and the
- * first 10 seconds are encoded. WhatsApp animated sticker size is capped at 500 KiB.
+ * Converts local media into looping animated WebP.
+ *
+ * The encoder used by this project cannot mux ICCP/ALPH metadata chunks. Every
+ * decoded frame is therefore rasterized onto a fresh sRGB ARGB_8888 canvas
+ * before it reaches the encoder. This also gives every frame identical
+ * 512x512 dimensions.
  */
 object AnimatedStickerEngine {
     private const val SIZE = 512
     private const val MAX_BYTES = 500 * 1024L
     private const val MAX_DURATION_MS = 10_000
     private const val FRAME_MS = 100
+    private const val BACKGROUND = android.graphics.Color.BLACK
 
     fun encode(source: File, mime: String, output: File): File {
         require(source.exists() && source.length() > 0) { "Source media is missing." }
+        output.parentFile?.mkdirs()
         val duration = mediaDuration(source, mime).coerceIn(FRAME_MS * 2, MAX_DURATION_MS)
         val maxFrames = (duration / FRAME_MS).coerceIn(2, 30)
         val candidates = listOf(maxFrames, 20, 15, 10, 6, 2).distinct().filter { it <= maxFrames || it == 2 }
         val qualities = listOf(75, 60, 45, 30)
         var lastSize = 0L
+
         for (count in candidates) {
             val frames = decodeFrames(source, mime, duration, count)
             try {
                 val frameDuration = (duration / frames.size).coerceAtLeast(20)
                 for (quality in qualities) {
                     output.delete()
-                    val encoder = WebpBitmapEncoder(output)
+                    val encoder = com.n4no.webpencoder.webp.graphics.WebpBitmapEncoder(output)
                     try {
                         encoder.setLoops(0)
                         frames.forEach { frame ->
@@ -60,29 +66,37 @@ object AnimatedStickerEngine {
             val movie = Movie.decodeFile(file.absolutePath) ?: error("This GIF could not be decoded.")
             return movie.duration().takeIf { it > 0 } ?: 1_000
         }
-        if (mime.startsWith("video/") || file.extension.lowercase() in listOf("mp4", "webm", "m4v", "3gp", "mov")) {
+        if (isVideo(file, mime)) {
             val retriever = MediaMetadataRetriever()
             return try {
                 retriever.setDataSource(file.absolutePath)
                 (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull() ?: 1_000)
-            } finally { retriever.release() }
+            } finally {
+                retriever.release()
+            }
         }
         return 1_000
     }
 
+    private fun isVideo(file: File, mime: String): Boolean =
+        mime.startsWith("video/") || file.extension.lowercase() in listOf("mp4", "webm", "m4v", "3gp", "mov")
+
     private fun decodeFrames(file: File, mime: String, duration: Int, count: Int): List<Bitmap> {
         val frames = ArrayList<Bitmap>(count)
         val isGif = mime == "image/gif" || file.extension.equals("gif", true)
-        val isVideo = mime.startsWith("video/") || file.extension.lowercase() in listOf("mp4", "webm", "m4v", "3gp", "mov")
+
         if (isGif) {
             val movie = Movie.decodeFile(file.absolutePath) ?: error("This GIF could not be decoded.")
             repeat(count) { index ->
-                val time = if (count == 1) 0 else (index * duration / count).coerceAtMost(duration - 1)
+                val time = (index * duration / count).coerceAtMost(duration - 1)
                 movie.setTime(time)
                 val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(frame)
-                canvas.drawColor(android.graphics.Color.BLACK)
-                val scale = maxOf(SIZE.toFloat() / movie.width().coerceAtLeast(1), SIZE.toFloat() / movie.height().coerceAtLeast(1))
+                canvas.drawColor(BACKGROUND)
+                val scale = maxOf(
+                    SIZE.toFloat() / movie.width().coerceAtLeast(1),
+                    SIZE.toFloat() / movie.height().coerceAtLeast(1)
+                )
                 canvas.save()
                 canvas.translate((SIZE - movie.width() * scale) / 2f, (SIZE - movie.height() * scale) / 2f)
                 canvas.scale(scale, scale)
@@ -92,35 +106,55 @@ object AnimatedStickerEngine {
             }
             return frames
         }
-        if (isVideo) {
+
+        if (isVideo(file, mime)) {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(file.absolutePath)
                 repeat(count) { index ->
                     val timeUs = (index * duration / count).toLong() * 1_000L
-                    val bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                         ?: error("Could not decode video frame.")
-                    frames.add(centerCrop(bitmap))
-                    bitmap.recycle()
+                    try {
+                        frames.add(centerCrop(bitmap))
+                    } finally {
+                        bitmap.recycle()
+                    }
                 }
-            } finally { retriever.release() }
+            } finally {
+                retriever.release()
+            }
             return frames
         }
-        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: error("This image format is not supported.")
-        val normalized = centerCrop(bitmap)
-        bitmap.recycle()
-        frames.add(normalized)
-        frames.add(normalized.copy(Bitmap.Config.ARGB_8888, false))
+
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+            ?: error("This image format is not supported. Try JPG, PNG, WebP, or GIF.")
+        try {
+            val normalized = centerCrop(bitmap)
+            frames.add(normalized)
+            frames.add(normalized.copy(Bitmap.Config.ARGB_8888, false))
+        } finally {
+            bitmap.recycle()
+        }
         return frames
     }
 
+    /**
+     * Do not use createScaledBitmap here. It can carry an embedded ICC profile
+     * into the encoded WebP frame, which makes the legacy muxer throw
+     * "Not supported FourCC: I.C.C.P.". Drawing into a new sRGB bitmap strips
+     * that metadata before the frame is passed to the muxer.
+     */
     private fun centerCrop(source: Bitmap): Bitmap {
         val side = minOf(source.width, source.height)
         val left = (source.width - side) / 2
         val top = (source.height - side) / 2
-        val cropped = Bitmap.createBitmap(source, left, top, side, side)
-        val result = Bitmap.createScaledBitmap(cropped, SIZE, SIZE, true)
-        if (cropped !== source) cropped.recycle()
-        return result
+        val sourceRect = Rect(left, top, left + side, top + side)
+        val target = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(target)
+        canvas.drawColor(BACKGROUND)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(source, sourceRect, Rect(0, 0, SIZE, SIZE), paint)
+        return target
     }
 }
