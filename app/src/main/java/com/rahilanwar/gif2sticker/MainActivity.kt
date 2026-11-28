@@ -255,7 +255,8 @@ private fun Gif2StickerHome(
     convert: suspend (MediaItem) -> StickerItem,
     deleteMedia: (MediaItem) -> Unit,
     deleteSticker: (StickerItem) -> Unit,
-    shareSticker: (StickerItem) -> Unit
+    shareSticker: (StickerItem) -> Unit,
+    addToWhatsApp: () -> Unit
 ) {
     var tab by remember { mutableStateOf(0) }
     val media = remember { mutableStateListOf<MediaItem>() }
@@ -345,6 +346,9 @@ private fun Gif2StickerHome(
             } else {
                 Text("My stickers", style = MaterialTheme.typography.titleLarge)
                 Text("${stickers.size} saved on this device", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = addToWhatsApp, enabled = stickers.size >= 3, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (stickers.size >= 3) "Add pack to WhatsApp" else "Create 3 stickers to enable WhatsApp")
+                }
                 if (stickers.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Your sticker library is empty.") }
                 } else {
