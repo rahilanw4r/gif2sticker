@@ -15,6 +15,7 @@ public class WebpMuxer {
     private int _duration = -1;
     private int _width;
     private int _height;
+    private boolean _hasAlpha;
 
     public WebpMuxer(WebpContainerWriter writer) {
         _writer = writer;
@@ -26,6 +27,10 @@ public class WebpMuxer {
 
     public void setHeight(int height) {
         _height = height;
+    }
+
+    public void setHasAlpha(boolean hasAlpha) {
+        _hasAlpha = hasAlpha;
     }
 
     public void setLoops(int loops) {
@@ -81,7 +86,7 @@ public class WebpMuxer {
 
         WebpChunk vp8x = new WebpChunk(WebpChunkType.VP8X);
         vp8x.hasAnim = hasAnim();
-        vp8x.hasAlpha = false;
+        vp8x.hasAlpha = _hasAlpha;
         vp8x.hasXmp = false;
         vp8x.hasExif = false;
         vp8x.hasIccp = false;
