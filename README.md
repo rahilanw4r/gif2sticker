@@ -1,40 +1,33 @@
 # Gif2Sticker
 
-A minimal, local-first Android app for turning media on your phone into WhatsApp-ready sticker images.
+A minimal, local-first Android app for turning GIFs, videos, images, and public X post media into WhatsApp-ready animated WebP stickers.
 
-## Current build
+## Current build (0.3.0)
 
-The app now has a native Compose interface, a custom launcher logo, Android splash screen, local media import, a permanent on-device sticker library, 512 × 512 WebP export, size optimization, and sharing through Android's system share sheet.
+- Import images, GIFs, and videos from Android's system picker.
+- Paste a public X post URL to resolve and download its first available photo/video/GIF media item through the FxTwitter API.
+- Convert GIF/video frames into looping animated WebP.
+- Normalize output to 512 × 512, trim to the first 10 seconds, and iteratively reduce frame count and quality to target WhatsApp's 500 KB animated sticker limit.
+- Keep a permanent local sticker library separate from WhatsApp sticker packs.
+- Share generated WebP files through Android's system share sheet.
+- Custom launcher icon and Android splash screen.
 
-**Important format limitation:** this first conversion implementation exports a still WebP made from the first frame of a GIF or video. It does not yet encode animated WebP. Video trimming, GIF timeline editing, X post media extraction, and the official WhatsApp sticker-pack ContentProvider are not yet implemented.
+## Important current limitations
 
-## App behavior
+- The X downloader uses the third-party FxTwitter API. X may change access or FxTwitter may become unavailable; private, deleted, age-restricted, or otherwise inaccessible posts cannot be downloaded. The current UI downloads the first media item found in a post.
+- The current crop is a centered square crop. A manual crop/trim timeline editor is not yet included.
+- The current WebP muxer used for animation does not preserve the source alpha channel. Frames are currently opaque; transparent sticker cutout/background removal is not implemented.
+- WhatsApp's official sticker-pack ContentProvider and in-app “Add to WhatsApp” flow are not yet implemented. The app currently shares individual WebP files using Android's share sheet.
+- The app stores media and stickers locally. When using X download, the post URL is sent to FxTwitter and the selected media URL is downloaded from its media host. No app account or cloud library is used.
 
-- Import images, GIFs, and videos with Android's system file picker.
-- Keep source media and converted sticker files in app-private storage.
-- Convert a still frame to a 512 × 512 WebP image and reduce quality until it is at most 500 KB.
-- Keep a permanent sticker library separate from WhatsApp's pack limits.
-- Share saved WebP files through Android's share sheet.
-- Delete source files and converted stickers independently.
-- No account, advertising SDK, analytics SDK, or cloud upload is required for local conversion.
+## WhatsApp requirements
 
-## WhatsApp compatibility
-
-WhatsApp's published animated-sticker requirements include 512 × 512 pixels, animated WebP, a maximum of 500 KB per sticker, and a maximum animation duration of 10 seconds. Static and animated packs cannot be mixed; official packs contain 3–30 stickers. This build creates **static WebP images only**, so it is not yet an animated-sticker pack generator.
+WhatsApp's sticker documentation specifies 512 × 512 WebP stickers, animated sticker files no larger than 500 KB, animation duration no longer than 10 seconds, and frame durations of at least 8 ms. Official packs must contain only static or only animated stickers, with 3–30 stickers per pack. The official Android integration is a ContentProvider and explicit user confirmation inside WhatsApp.
 
 References:
+- [WhatsApp Android sticker app integration](https://github.com/WhatsApp/stickers/blob/main/Android/README.md)
 - [WhatsApp sticker requirements](https://faq.whatsapp.com/1056840314992666/?cms_platform=android&locale=en_US)
-- [Official WhatsApp Android sticker sample](https://github.com/WhatsApp/stickers/blob/main/Android/README.md)
-
-Third-party apps cannot silently write arbitrary stickers into WhatsApp's private sticker library. Official pack import requires the documented sticker ContentProvider and an explicit user action in WhatsApp.
-
-## Planned product work
-
-- Animated WebP encoding for GIF and video sources.
-- Timeline trimming, crop positioning, and animation preview.
-- Reliable X post media extraction where the post is publicly accessible and platform access permits it.
-- Official WhatsApp sticker-pack ContentProvider, including pack validation and tray icon generation.
-- Better local library search, preview, and multi-select pack management.
+- [FxTwitter API specification](https://github.com/FxEmbed/FxEmbed/blob/main/docs/specs/fxtwitter-openapi.json)
 
 ## Build
 
@@ -45,13 +38,13 @@ gradle testDebugUnitTest
 gradle assembleDebug
 ```
 
-Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## GitHub Actions
 
-Every push to `main` and every pull request runs Android CI. The successful workflow uploads a debug APK ZIP under the run's **Artifacts** section. The artifact currently expires after 14 days.
+Every push to `main` and every pull request runs Android CI. The workflow uploads the debug APK ZIP under the run's **Artifacts** section (14-day retention).
 
-The signed release workflow requires repository Actions secrets:
+Signed releases require repository Actions secrets:
 - `ANDROID_KEYSTORE_BASE64`
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_ALIAS`
@@ -61,6 +54,10 @@ Keep the signing keystore backed up securely. Never commit it or share its passw
 
 ## Privacy
 
-Source media and stickers are stored in the app's private internal storage. The current build does not upload media or include analytics or advertising SDKs. X URL extraction is not included yet.
+Source media and converted stickers remain in app-private storage. X URL lookup uses FxTwitter's public API and downloads media from the returned CDN URL. See [PRIVACY.md](PRIVACY.md).
 
-See [PRIVACY.md](PRIVACY.md). The project is licensed under the [MIT License](LICENSE).
+## Third-party code
+
+The animated WebP muxer is adapted from [b4rtaz/android-webp-encoder](https://github.com/b4rtaz/android-webp-encoder), MIT licensed. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Licensed under the [MIT License](LICENSE).
