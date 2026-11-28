@@ -371,6 +371,7 @@ private fun Gif2StickerHome(
             } else {
                 Text("My stickers", style = MaterialTheme.typography.titleLarge)
                 Text("${stickers.size} saved on this device", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("WhatsApp imports stickers through a pack. Add at least 3 stickers, then use the button below. Export shares the WebP file separately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = addToWhatsApp, enabled = stickers.size >= 3, modifier = Modifier.fillMaxWidth()) {
                     Text(if (stickers.size >= 3) "Add pack to WhatsApp" else "Create 3 stickers to enable WhatsApp")
                 }
@@ -385,7 +386,7 @@ private fun Gif2StickerHome(
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                         Text("${formatBytes(item.size)} • Animated WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    IconButton(onClick = { shareSticker(item) }) { Icon(Icons.Default.Share, "Share sticker") }
+                                    IconButton(onClick = { shareSticker(item) }) { Icon(Icons.Default.Share, "Export WebP file") }
                                     IconButton(onClick = { deleteSticker(item); stickers.remove(item) }) { Icon(Icons.Default.Delete, "Delete sticker") }
                                 }
                             }
