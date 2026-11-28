@@ -1,10 +1,6 @@
 package com.rahilanwar.gif2sticker
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Movie
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -15,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -23,14 +20,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.DecimalFormat
 
-private const val MAX_STICKER_BYTES = 500 * 1024L
-private const val STICKER_SIZE = 512
+private const val MAX_DOWNLOAD_BYTES = 100L * 1024L * 1024L
 
 data class MediaItem(val name: String, val path: String, val mimeType: String, val size: Long)
 data class StickerItem(val name: String, val path: String, val size: Long)
@@ -42,18 +45,17 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = androidx.compose.ui.graphics.Color(0xFF79B8FF),
-                    background = androidx.compose.ui.graphics.Color(0xFF101318),
-                    surface = androidx.compose.ui.graphics.Color(0xFF191E25)
-                )
-            ) {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = androidx.compose.ui.graphics.Color(0xFF79B8FF),
+                background = androidx.compose.ui.graphics.Color(0xFF101318),
+                surface = androidx.compose.ui.graphics.Color(0xFF191E25)
+            )) {
                 Surface(Modifier.fillMaxSize()) {
                     Gif2StickerHome(
                         loadMedia = ::loadMedia,
                         loadStickers = ::loadStickers,
                         importMedia = ::copyImportedMedia,
+                        downloadX = ::downloadXMedia,
                         convert = ::convertToSticker,
                         deleteMedia = ::deleteMedia,
                         deleteSticker = ::deleteSticker,
@@ -64,26 +66,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun loadMedia(): List<MediaItem> = readItems("media_items").mapNotNull {
-        val path = it.optString("path")
-        if (File(path).isFile) MediaItem(it.optString("name"), path, it.optString("mime", guessMime(path)), File(path).length()) else null
-    }.reversed()
-
-    private fun loadStickers(): List<StickerItem> = readItems("stickers").mapNotNull {
-        val path = it.optString("path")
-        if (File(path).isFile) StickerItem(it.optString("name"), path, File(path).length()) else null
-    }.reversed()
-
-    private fun readItems(key: String): List<org.json.JSONObject> {
+    private fun readItems(key: String): List<JSONObject> {
         val array = org.json.JSONArray(preferences.getString(key, "[]"))
         return (0 until array.length()).mapNotNull { array.optJSONObject(it) }
     }
 
-    private fun saveItems(key: String, items: List<Pair<String, String>>) {
+    private fun saveMedia(items: List<MediaItem>) {
         val array = org.json.JSONArray()
-        items.forEach { (name, path) -> array.put(org.json.JSONObject().put("name", name).put("path", path).put("mime", guessMime(path))) }
-        preferences.edit().putString(key, array.toString()).apply()
+        items.forEach { array.put(JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mimeType)) }
+        preferences.edit().putString("media_items", array.toString()).apply()
     }
+
+    private fun saveStickers(items: List<StickerItem>) {
+        val array = org.json.JSONArray()
+        items.forEach { array.put(JSONObject().put("name", it.name).put("path", it.path)) }
+        preferences.edit().putString("stickers", array.toString()).apply()
+    }
+
+    private fun loadMedia(): List<MediaItem> = readItems("media_items").mapNotNull {
+        val path = it.optString("path")
+        val file = File(path)
+        if (file.isFile) MediaItem(it.optString("name"), path, it.optString("mime", guessMime(path)), file.length()) else null
+    }.reversed()
+
+    private fun loadStickers(): List<StickerItem> = readItems("stickers").mapNotNull {
+        val path = it.optString("path")
+        val file = File(path)
+        if (file.isFile) StickerItem(it.optString("name"), path, file.length()) else null
+    }.reversed()
 
     private fun copyImportedMedia(uri: Uri): MediaItem {
         val mime = contentResolver.getType(uri) ?: "application/octet-stream"
@@ -91,74 +101,121 @@ class MainActivity : ComponentActivity() {
         val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Imported media"
         val ext = name.substringAfterLast('.', "bin").lowercase().takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "bin"
-        val dir = File(filesDir, "media").apply { mkdirs() }
-        val target = File(dir, "source_${System.currentTimeMillis()}.$ext")
+        val target = File(File(filesDir, "media").apply { mkdirs() }, "source_${System.currentTimeMillis()}.$ext")
         contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use(input::copyTo) }
             ?: error("Could not read this file.")
-        val all = loadMedia().map { it.name to it.path } + (name to target.absolutePath)
-        saveItems("media_items", all)
-        return MediaItem(name, target.absolutePath, mime, target.length())
+        val item = MediaItem(name, target.absolutePath, mime, target.length())
+        saveMedia(loadMedia().reversed() + item)
+        return item
     }
 
-    private fun decodeFrame(file: File, mime: String): Bitmap {
-        if (mime == "image/gif" || file.extension.equals("gif", true)) {
-            val movie = Movie.decodeFile(file.absolutePath) ?: error("This GIF could not be decoded.")
-            val bitmap = Bitmap.createBitmap(movie.width().coerceAtLeast(1), movie.height().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bitmap)
-            movie.setTime(0)
-            movie.draw(canvas, 0f, 0f)
-            return bitmap
+    private suspend fun downloadXMedia(postUrl: String): MediaItem = withContext(Dispatchers.IO) {
+        val id = Regex("""(?:twitter\.com|x\.com)/[^/]+/status/(\d+)""", RegexOption.IGNORE_CASE)
+            .find(postUrl.trim())?.groupValues?.get(1)
+            ?: error("Paste a valid public X post URL.")
+        val api = URL("https://api.fxtwitter.com/2/status/$id")
+        val connection = (api.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 25_000
+            setRequestProperty("User-Agent", "Gif2Sticker-Android/0.3")
+            setRequestProperty("Accept", "application/json")
         }
-        if (mime.startsWith("video/")) {
-            val retriever = MediaMetadataRetriever()
-            return try {
-                retriever.setDataSource(file.absolutePath)
-                retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: error("Could not read a frame from this video.")
-            } finally { retriever.release() }
-        }
-        return BitmapFactory.decodeFile(file.absolutePath) ?: error("This image format is not supported.")
-    }
-
-    private fun convertToSticker(item: MediaItem): StickerItem {
-        val source = File(item.path)
-        val frame = decodeFrame(source, item.mimeType)
-        val square = centerCrop(frame)
-        frame.recycle()
-        val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.currentTimeMillis()}.webp")
-        val quality = (90 downTo 35 step 5).firstNotNullOfOrNull { q ->
-            output.outputStream().use { stream ->
-                @Suppress("DEPRECATION")
-                val format = if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-                square.compress(format, q, stream)
+        val payload = try {
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) error("X media lookup failed (HTTP $code). The post may be private or unavailable.")
+            JSONObject(body)
+        } finally { connection.disconnect() }
+        val status = payload.optJSONObject("status") ?: error("No public post data was returned.")
+        val media = status.optJSONObject("media") ?: error("This X post has no downloadable media.")
+        val all = media.optJSONArray("all")
+        var mediaUrl: String? = null
+        var extension = "mp4"
+        if (all != null) {
+            for (i in 0 until all.length()) {
+                val entry = all.optJSONObject(i) ?: continue
+                val type = entry.optString("type")
+                if (type == "video" || type == "gif") {
+                    val formats = entry.optJSONArray("formats")
+                    var best: JSONObject? = null
+                    if (formats != null) {
+                        for (j in 0 until formats.length()) {
+                            val candidate = formats.optJSONObject(j) ?: continue
+                            if (candidate.optString("container") == "mp4" && candidate.optString("url").startsWith("https://")) {
+                                if (best == null || candidate.optInt("height") > best!!.optInt("height")) best = candidate
+                            }
+                        }
+                    }
+                    mediaUrl = best?.optString("url")?.takeIf { it.isNotBlank() }
+                        ?: entry.optString("url").takeIf { it.startsWith("https://") }
+                    extension = "mp4"
+                    if (mediaUrl != null) break
+                } else if (type == "photo" && mediaUrl == null) {
+                    mediaUrl = entry.optString("url").takeIf { it.startsWith("https://") }
+                    extension = "jpg"
+                }
             }
-            if (output.length() <= MAX_STICKER_BYTES) q else null
         }
-        square.recycle()
-        require(quality != null) { "Could not compress this sticker below 500 KB. Try a simpler image." }
-        val all = loadStickers().map { it.name to it.path } + (item.name to output.absolutePath)
-        saveItems("stickers", all)
-        return StickerItem(item.name, output.absolutePath, output.length())
+        if (mediaUrl == null) {
+            val videos = media.optJSONArray("videos")
+            if (videos != null && videos.length() > 0) {
+                val entry = videos.optJSONObject(0)
+                mediaUrl = entry?.optString("url")?.takeIf { it.startsWith("https://") }
+            }
+        }
+        val direct = mediaUrl ?: error("No downloadable photo or video was found in this post.")
+        val download = (URL(direct).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 45_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Gif2Sticker-Android/0.3")
+        }
+        val target = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${System.currentTimeMillis()}.$extension")
+        try {
+            val code = download.responseCode
+            if (code !in 200..299) error("Media download failed (HTTP $code).")
+            val expected = download.contentLengthLong
+            if (expected > MAX_DOWNLOAD_BYTES) error("Media is larger than the 100 MB download limit.")
+            download.inputStream.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_DOWNLOAD_BYTES) error("Media is larger than the 100 MB download limit.")
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        } finally { download.disconnect() }
+        val mime = if (extension == "jpg") "image/jpeg" else "video/mp4"
+        val item = MediaItem("X post $id", target.absolutePath, mime, target.length())
+        withContext(Dispatchers.Main) { saveMedia(loadMedia().reversed() + item) }
+        item
     }
 
-    private fun centerCrop(source: Bitmap): Bitmap {
-        val side = minOf(source.width, source.height)
-        val x = (source.width - side) / 2
-        val y = (source.height - side) / 2
-        val cropped = Bitmap.createBitmap(source, x, y, side, side)
-        val result = Bitmap.createScaledBitmap(cropped, STICKER_SIZE, STICKER_SIZE, true)
-        if (cropped !== source) cropped.recycle()
-        return result
+    private suspend fun convertToSticker(item: MediaItem): StickerItem = withContext(Dispatchers.IO) {
+        val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.currentTimeMillis()}.webp")
+        AnimatedStickerEngine.encode(File(item.path), item.mimeType, output)
+        val sticker = StickerItem(item.name, output.absolutePath, output.length())
+        withContext(Dispatchers.Main) { saveStickers(loadStickers().reversed() + sticker) }
+        sticker
     }
 
     private fun deleteMedia(item: MediaItem) {
         File(item.path).delete()
-        saveItems("media_items", loadMedia().filterNot { it.path == item.path }.map { it.name to it.path })
+        saveMedia(loadMedia().filterNot { it.path == item.path }.reversed())
     }
 
     private fun deleteSticker(item: StickerItem) {
         File(item.path).delete()
-        saveItems("stickers", loadStickers().filterNot { it.path == item.path }.map { it.name to it.path })
+        saveStickers(loadStickers().filterNot { it.path == item.path }.reversed())
     }
 
     private fun shareSticker(item: StickerItem) {
@@ -177,7 +234,8 @@ private fun Gif2StickerHome(
     loadMedia: () -> List<MediaItem>,
     loadStickers: () -> List<StickerItem>,
     importMedia: (Uri) -> MediaItem,
-    convert: (MediaItem) -> StickerItem,
+    downloadX: suspend (String) -> MediaItem,
+    convert: suspend (MediaItem) -> StickerItem,
     deleteMedia: (MediaItem) -> Unit,
     deleteSticker: (StickerItem) -> Unit,
     shareSticker: (StickerItem) -> Unit
@@ -185,10 +243,11 @@ private fun Gif2StickerHome(
     var tab by remember { mutableStateOf(0) }
     val media = remember { mutableStateListOf<MediaItem>() }
     val stickers = remember { mutableStateListOf<StickerItem>() }
-    var message by remember { mutableStateOf("GIFs and videos are converted from their first frame in this build.") }
+    var xUrl by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("Paste a public X post link or import media from your device.") }
     var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
-
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching { importMedia(uri) }
             .onSuccess { media.clear(); media.addAll(loadMedia()); message = "Imported ${it.name}" }
@@ -197,17 +256,15 @@ private fun Gif2StickerHome(
 
     Scaffold(
         topBar = {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    androidx.compose.foundation.Image(
-                        painter = androidx.compose.ui.res.painterResource(com.rahilanwar.gif2sticker.R.drawable.ic_logo),
-                        contentDescription = "Gif2Sticker logo",
-                        modifier = Modifier.size(42.dp)
-                    )
-                    Column {
-                        Text("Gif2Sticker", style = MaterialTheme.typography.headlineSmall)
-                        Text("Make it a sticker.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(com.rahilanwar.gif2sticker.R.drawable.ic_logo),
+                    contentDescription = "Gif2Sticker logo", modifier = Modifier.size(42.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Gif2Sticker", style = MaterialTheme.typography.headlineSmall)
+                    Text("Make it a sticker.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
@@ -218,16 +275,33 @@ private fun Gif2StickerHome(
             }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (tab == 0) {
-                Text("Create a sticker", style = MaterialTheme.typography.titleLarge)
-                Text("Import a GIF, image, or short video from your phone.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { picker.launch(arrayOf("image/*", "video/*")) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Choose media")
-                }
+                Text("Download from X", style = MaterialTheme.typography.titleLarge)
+                OutlinedTextField(
+                    value = xUrl, onValueChange = { xUrl = it }, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Paste X post URL") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                )
+                Button(
+                    enabled = !busy && xUrl.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            message = "Finding media in the X post…"
+                            runCatching { downloadX(xUrl) }
+                                .onSuccess { media.clear(); media.addAll(loadMedia()); message = "Downloaded ${it.name}. Convert it below." }
+                                .onFailure { message = it.message ?: "X download failed." }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth()
+                ) { Text(if (busy) "Working…" else "Download media") }
                 Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HorizontalDivider()
-                Text("Recent imports", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your media", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }) { Icon(Icons.Default.Add, null); Text("Import") }
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(media, key = { it.path }) { item ->
                         Card {
@@ -237,12 +311,15 @@ private fun Gif2StickerHome(
                                     Text(formatBytes(item.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 TextButton(enabled = !busy, onClick = {
-                                    busy = true
-                                    runCatching { convert(item) }
-                                        .onSuccess { stickers.clear(); stickers.addAll(loadStickers()); message = "Sticker saved to your library." }
-                                        .onFailure { message = it.message ?: "Conversion failed." }
-                                    busy = false
-                                }) { Text("Convert") }
+                                    scope.launch {
+                                        busy = true
+                                        message = "Encoding animated WebP…"
+                                        runCatching { convert(item) }
+                                            .onSuccess { stickers.clear(); stickers.addAll(loadStickers()); message = "Animated sticker saved to your library." }
+                                            .onFailure { message = it.message ?: "Conversion failed." }
+                                        busy = false
+                                    }
+                                }) { Text("Make sticker") }
                                 IconButton(onClick = { deleteMedia(item); media.remove(item) }) { Icon(Icons.Default.Delete, "Delete source") }
                             }
                         }
@@ -252,9 +329,7 @@ private fun Gif2StickerHome(
                 Text("My stickers", style = MaterialTheme.typography.titleLarge)
                 Text("${stickers.size} saved on this device", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (stickers.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Your sticker library is empty. Create your first sticker.")
-                    }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Your sticker library is empty.") }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(stickers, key = { it.path }) { item ->
@@ -262,7 +337,7 @@ private fun Gif2StickerHome(
                                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                        Text("${formatBytes(item.size)} • WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${formatBytes(item.size)} • Animated WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     IconButton(onClick = { shareSticker(item) }) { Icon(Icons.Default.Share, "Share sticker") }
                                     IconButton(onClick = { deleteSticker(item); stickers.remove(item) }) { Icon(Icons.Default.Delete, "Delete sticker") }
@@ -276,21 +351,20 @@ private fun Gif2StickerHome(
     }
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val kb = bytes / 1024.0
-    if (kb < 1024) return "${DecimalFormat("0.0").format(kb)} KB"
-    return "${DecimalFormat("0.0").format(kb / 1024.0)} MB"
-}
-
-
 private fun guessMime(path: String): String = when (File(path).extension.lowercase()) {
     "gif" -> "image/gif"
     "webp" -> "image/webp"
     "png" -> "image/png"
     "jpg", "jpeg" -> "image/jpeg"
-    "mp4", "m4v" -> "video/mp4"
+    "mp4", "m4v", "mov" -> "video/mp4"
     "webm" -> "video/webm"
     "3gp" -> "video/3gpp"
     else -> "application/octet-stream"
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return "${DecimalFormat("0.0").format(kb)} KB"
+    return "${DecimalFormat("0.0").format(kb / 1024.0)} MB"
 }
