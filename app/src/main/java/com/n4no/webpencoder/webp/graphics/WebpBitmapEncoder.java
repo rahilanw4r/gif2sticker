@@ -48,6 +48,9 @@ public class WebpBitmapEncoder {
         }
 
         ByteArrayOutputStream outBuffer = new ByteArrayOutputStream();
+        // Tell the muxer whether this animation contains transparency before
+        // its VP8X header is written (on the first frame).
+        _muxer.setHasAlpha(frame.hasAlpha());
         frame.compress(Bitmap.CompressFormat.WEBP, compress, outBuffer);
         ByteArrayInputStream inBuffer = new ByteArrayInputStream(outBuffer.toByteArray());
         _muxer.writeFirstFrameFromWebm(inBuffer);
