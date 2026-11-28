@@ -3,7 +3,7 @@ package com.rahilanwar.gif2sticker
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Movie
+import pl.droidsonroids.gif.GifDrawable
 import android.graphics.Paint
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
@@ -23,7 +23,7 @@ object AnimatedStickerEngine {
     private const val MAX_BYTES = 500 * 1024L
     private const val MAX_DURATION_MS = 10_000
     private const val FRAME_MS = 100
-    private const val BACKGROUND = android.graphics.Color.BLACK
+    private const val BACKGROUND = android.graphics.Color.TRANSPARENT
 
     fun encode(source: File, mime: String, output: File): File {
         require(source.exists() && source.length() > 0) { "Source media is missing." }
@@ -63,8 +63,10 @@ object AnimatedStickerEngine {
 
     private fun mediaDuration(file: File, mime: String): Int {
         if (mime == "image/gif" || file.extension.equals("gif", true)) {
-            val movie = Movie.decodeFile(file.absolutePath) ?: error("This GIF could not be decoded.")
-            return movie.duration().takeIf { it > 0 } ?: 1_000
+            val gif = try { GifDrawable(file) } catch (e: Exception) {
+                error("This GIF file is invalid or corrupted: ${e.message ?: "decoder error"}")
+            }
+            return try { gif.duration.takeIf { it > 0 } ?: 1_000 } finally { gif.recycle() }
         }
         if (isVideo(file, mime)) {
             val retriever = MediaMetadataRetriever()
@@ -86,23 +88,29 @@ object AnimatedStickerEngine {
         val isGif = mime == "image/gif" || file.extension.equals("gif", true)
 
         if (isGif) {
-            val movie = Movie.decodeFile(file.absolutePath) ?: error("This GIF could not be decoded.")
-            repeat(count) { index ->
-                val time = (index * duration / count).coerceAtMost(duration - 1)
-                movie.setTime(time)
-                val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(frame)
-                canvas.drawColor(BACKGROUND)
-                val scale = maxOf(
-                    SIZE.toFloat() / movie.width().coerceAtLeast(1),
-                    SIZE.toFloat() / movie.height().coerceAtLeast(1)
-                )
-                canvas.save()
-                canvas.translate((SIZE - movie.width() * scale) / 2f, (SIZE - movie.height() * scale) / 2f)
-                canvas.scale(scale, scale)
-                movie.draw(canvas, 0f, 0f)
-                canvas.restore()
-                frames.add(frame)
+            val gif = try { GifDrawable(file) } catch (e: Exception) {
+                error("This GIF file is invalid or corrupted: ${e.message ?: "decoder error"}")
+            }
+            try {
+                repeat(count) { index ->
+                    val time = (index * duration / count).coerceAtMost(duration - 1)
+                    val gifFrame = gif.seekToPositionAndGet(time)
+                    val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(frame)
+                    canvas.drawColor(BACKGROUND)
+                    val scale = maxOf(
+                        SIZE.toFloat() / gifFrame.width.coerceAtLeast(1),
+                        SIZE.toFloat() / gifFrame.height.coerceAtLeast(1)
+                    )
+                    canvas.save()
+                    canvas.translate((SIZE - gifFrame.width * scale) / 2f, (SIZE - gifFrame.height * scale) / 2f)
+                    canvas.scale(scale, scale)
+                    canvas.drawBitmap(gifFrame, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    canvas.restore()
+                    frames.add(frame)
+                }
+            } finally {
+                gif.recycle()
             }
             return frames
         }
