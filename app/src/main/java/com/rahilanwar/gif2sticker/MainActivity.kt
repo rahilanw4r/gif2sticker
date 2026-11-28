@@ -229,7 +229,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun convertToSticker(item: MediaItem): StickerItem = withContext(Dispatchers.IO) {
         val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.currentTimeMillis()}.webp")
-        AnimatedStickerEngine.encode(File(item.path), item.mimeType, output)
+        AnimatedStickerEngine.encode(this@MainActivity, File(item.path), item.mimeType, output)
         val sticker = StickerItem(item.name, output.absolutePath, output.length())
         withContext(Dispatchers.Main) { saveStickers(loadStickers().reversed() + sticker) }
         sticker
