@@ -121,11 +121,10 @@ class MainActivity : ComponentActivity() {
             // Providers sometimes report GIFs as application/octet-stream. Detect
             // the file signature as a final fallback instead of rejecting them.
             val detectedMime = detectMediaMime(target)
-            val finalMime = when {
-                mime.startsWith("image/") || mime.startsWith("video/") -> mime
-                detectedMime != null -> detectedMime
-                else -> mime
-            }
+            // Trust the file signature over a provider's MIME declaration.
+            // Several Android document providers label animated GIFs as image/*,
+            // application/octet-stream, or even image/png.
+            val finalMime = detectedMime ?: mime
             require(finalMime.startsWith("image/") || finalMime.startsWith("video/")) {
                 "This file is not a supported GIF, image, or video."
             }
