@@ -67,7 +67,7 @@ object AnimatedStickerEngine {
     }
 
     private fun mediaDuration(file: File, mime: String): Int {
-        if (mime == "image/gif" || file.extension.equals("gif", true)) {
+        if (mime.equals("image/gif", true) || file.extension.equals("gif", true) || isGifSignature(file)) {
             val gif = try { GifDrawable(file) } catch (e: Exception) {
                 error("This GIF file is invalid or corrupted: ${e.message ?: "decoder error"}")
             }
@@ -85,12 +85,20 @@ object AnimatedStickerEngine {
         return 1_000
     }
 
+    private fun isGifSignature(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val header = ByteArray(6)
+            input.read(header) == 6 &&
+                (String(header, Charsets.US_ASCII) == "GIF87a" || String(header, Charsets.US_ASCII) == "GIF89a")
+        }
+    }.getOrDefault(false)
+
     private fun isVideo(file: File, mime: String): Boolean =
         mime.startsWith("video/") || file.extension.lowercase() in listOf("mp4", "webm", "m4v", "3gp", "mov")
 
     private fun decodeFrames(file: File, mime: String, duration: Int, count: Int): List<Bitmap> {
         val frames = ArrayList<Bitmap>(count)
-        val isGif = mime == "image/gif" || file.extension.equals("gif", true)
+        val isGif = mime.equals("image/gif", true) || file.extension.equals("gif", true) || isGifSignature(file)
 
         if (isGif) {
             val gif = try { GifDrawable(file) } catch (e: Exception) {
@@ -133,13 +141,17 @@ object AnimatedStickerEngine {
                     var bitmap: Bitmap? = null
                     for (timestamp in timestamps) {
                         bitmap = runCatching {
-                            retriever.getFrameAtTime(timestamp, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            // OPTION_CLOSEST decodes the actual requested presentation
+                            // timestamp. CLOSEST_SYNC can return the same keyframe
+                            // repeatedly, producing a technically animated file that
+                            // visually appears to be a still image.
+                            retriever.getFrameAtTime(timestamp, MediaMetadataRetriever.OPTION_CLOSEST)
                         }.getOrNull()
                         if (bitmap != null) break
                     }
                     if (bitmap == null) {
                         bitmap = runCatching {
-                            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                         }.getOrNull()
                     }
                     if (bitmap == null) {
