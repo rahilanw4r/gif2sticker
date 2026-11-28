@@ -10,8 +10,8 @@ android {
         applicationId = "com.rahilanwar.gif2sticker"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
     signingConfigs {
         create("release") {
@@ -30,9 +30,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (!providers.gradleProperty("RELEASE_STORE_FILE").orNull.isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            if (!providers.gradleProperty("RELEASE_STORE_FILE").orNull.isNullOrBlank()) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
@@ -44,6 +42,7 @@ android {
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
