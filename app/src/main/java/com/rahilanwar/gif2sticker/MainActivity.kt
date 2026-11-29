@@ -46,6 +46,7 @@ import java.net.URL
 import java.text.DecimalFormat
 
 private const val MAX_DOWNLOAD_BYTES = 100L * 1024L * 1024L
+private const val REQUEST_ADD_STICKER_PACK = 4102
 
 data class MediaItem(val name: String, val path: String, val mimeType: String, val size: Long)
 data class StickerItem(val name: String, val path: String, val size: Long)
@@ -320,8 +321,7 @@ class MainActivity : ComponentActivity() {
             val intent = Intent(base).setPackage(target)
             if (intent.resolveActivity(packageManager) != null) {
                 try {
-                    startActivity(intent)
-                    Toast.makeText(this, "Continue in WhatsApp to confirm adding My Stickers.", Toast.LENGTH_LONG).show()
+                    startActivityForResult(intent, REQUEST_ADD_STICKER_PACK)
                     return
                 } catch (error: Exception) {
                     android.util.Log.e("Gif2Sticker", "Could not open sticker import in $target", error)
@@ -331,6 +331,21 @@ class MainActivity : ComponentActivity() {
         Toast.makeText(this, "WhatsApp was not found or does not support sticker import. Update WhatsApp and try again.", Toast.LENGTH_LONG).show()
     }
 
+    @Deprecated("WhatsApp sticker import uses an activity result.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_ADD_STICKER_PACK) return
+        val validationError = data?.getStringExtra("validation_error")
+        when {
+            validationError != null -> {
+                android.util.Log.e("Gif2Sticker", "WhatsApp rejected sticker pack: $validationError")
+                Toast.makeText(this, "WhatsApp rejected this pack: $validationError", Toast.LENGTH_LONG).show()
+            }
+            data?.getBooleanExtra("add_successful", false) == true || data?.getBooleanExtra("already_added", false) == true ->
+                Toast.makeText(this, "My Stickers is available in WhatsApp.", Toast.LENGTH_LONG).show()
+            else -> Toast.makeText(this, "WhatsApp import was cancelled or not completed.", Toast.LENGTH_LONG).show()
+        }
+    }
     private fun deleteMedia(item: MediaItem) {
         File(item.path).delete()
         saveMedia(loadMedia().filterNot { it.path == item.path }.reversed())
