@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
@@ -421,11 +422,20 @@ private fun Gif2StickerHome(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (tab == 0) {
+                Text("Create a sticker", style = MaterialTheme.typography.headlineSmall)
+                Text("Turn a post or media file into an animated WhatsApp sticker.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Download from X", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(
                     value = xUrl, onValueChange = { xUrl = it }, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Paste X post URL") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
+                    placeholder = { Text("Paste X post link") }, singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    trailingIcon = {
+                        if (xUrl.isNotEmpty()) IconButton(onClick = {
+                            xUrl = ""
+                            message = "Link cleared. Paste another X post link."
+                        }) { Icon(Icons.Default.Close, contentDescription = "Clear X link") }
+                    }
                 )
                 Button(
                     enabled = !busy && xUrl.isNotBlank(),
@@ -475,6 +485,26 @@ private fun Gif2StickerHome(
                 Text("WhatsApp imports stickers through a pack. Add at least 3 stickers, then use the button below. Export shares the WebP file separately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = addToWhatsApp, enabled = stickers.size >= 3, modifier = Modifier.fillMaxWidth()) {
                     Text(if (stickers.size >= 3) "Add pack to WhatsApp" else "Create 3 stickers to enable WhatsApp")
+                }
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L"))) }
+                            .onFailure { Toast.makeText(context, "Could not open WhatsApp channel.", Toast.LENGTH_SHORT).show() }
+                    },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Share, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Sticker community", style = MaterialTheme.typography.titleSmall)
+                            Text("Join our WhatsApp channel for sticker updates and packs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L"))) }
+                                .onFailure { Toast.makeText(context, "Could not open WhatsApp channel.", Toast.LENGTH_SHORT).show() }
+                        }) { Text("Join") }
+                    }
                 }
                 if (stickers.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Your sticker library is empty.") }
