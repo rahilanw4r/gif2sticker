@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun downloadXMedia(postUrl: String): MediaItem = withContext(Dispatchers.IO) {
-        val id = Regex("""(?:twitter\.com|x\.com)/[^/]+/status/(\\d+)""", RegexOption.IGNORE_CASE)
+        val id = Regex("""(?:twitter\.com|x\.com)/[^/]+/status/(\d+)""", RegexOption.IGNORE_CASE)
             .find(postUrl.trim())?.groupValues?.get(1)
             ?: error("Paste a valid public X post URL.")
 
