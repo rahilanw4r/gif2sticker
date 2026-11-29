@@ -28,7 +28,12 @@ object AnimatedStickerEngine {
     private const val MAX_BYTES = 500 * 1024L
     private const val MAX_DURATION_MS = 10_000
     private const val MIN_DURATION_MS = 200
-    private const val FRAME_BUDGETS = 12
+    // Keep substantially more temporal samples than the old 12-frame cap.
+    // 60 frames gives up to 20 fps for a 3-second sticker and 6 fps at 10s.
+    private const val MAX_FRAMES = 60
+    private const val VIDEO_FPS = 20
+
+    private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
     fun encode(context: Context, source: File, mime: String, output: File): File {
         require(source.isFile && source.length() > 0L) { "Source media is missing or empty." }
@@ -42,28 +47,17 @@ object AnimatedStickerEngine {
             else -> 1_000
         }
         val duration = sourceDuration.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
-        val frameCount = if (gif || video) {
-            minOf(FRAME_BUDGETS, maxOf(2, duration / 100))
-        } else 2
-
-        val frames = decodeFrames(source, mime, duration, frameCount)
+        val frames = decodeTimedFrames(source, mime, duration)
         var lastSize = 0L
         var lastError: Throwable? = null
         try {
-            // Reduce quality first, then reduce frame count. Never re-decode
-            // the source for each compression attempt.
-            val attempts = listOf(
-                12 to 62f, 12 to 45f, 12 to 30f,
-                8 to 38f, 8 to 25f,
-                5 to 28f, 5 to 18f,
-                2 to 22f
-            ).distinct().filter { it.first <= frames.size }
-
-            for ((budget, quality) in attempts) {
+            // Preserve the full sampled frame sequence. Dropping from 12 to 8/5/2
+            // frames was the main cause of visibly jerky, non-original motion.
+            // Spend the compression budget on quality, not motion.
+            for (quality in listOf(78f, 68f, 58f, 48f, 38f, 28f, 20f, 14f)) {
                 output.delete()
-                val selected = selectFrames(frames, budget)
                 try {
-                    encodeFrames(context, selected, duration, quality, output)
+                    encodeFrames(context, frames, duration, quality, output)
                     lastSize = output.length()
                     validateAnimatedWebp(output)
                     if (lastSize in 1..MAX_BYTES) return output
@@ -73,30 +67,29 @@ object AnimatedStickerEngine {
                 }
             }
         } finally {
-            frames.forEach { if (!it.isRecycled) it.recycle() }
+            frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
         }
 
         output.delete()
         if (lastSize > MAX_BYTES) {
-            error("This clip is too detailed for the 500 KB sticker limit. Try a shorter clip.")
+            error("This clip cannot fit WhatsApp's 500 KB sticker limit without losing more detail. Trim it shorter and retry.")
         }
         error("Conversion failed: ${lastError?.message ?: "unsupported or corrupted media"}")
     }
 
-    private fun selectFrames(frames: List<Bitmap>, count: Int): List<Bitmap> {
-        if (count >= frames.size) return frames
-        return (0 until count).map { index ->
-            frames[(index.toLong() * frames.size / count).toInt().coerceAtMost(frames.lastIndex)]
-        }
-    }
-
-    private fun encodeFrames(context: Context, frames: List<Bitmap>, durationMs: Int, quality: Float, output: File) {
+    private fun encodeFrames(
+        context: Context,
+        frames: List<TimedFrame>,
+        durationMs: Int,
+        quality: Float,
+        output: File
+    ) {
         val encoder = WebPAnimEncoder(
             context = context,
             width = SIZE,
             height = SIZE,
             options = WebPAnimEncoderOptions(
-                minimizeSize = true,
+                minimizeSize = false,
                 allowMixed = true,
                 animParams = WebPMuxAnimParams(backgroundColor = Color.TRANSPARENT, loopCount = 0)
             )
@@ -106,16 +99,15 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 4,
+                    method = 6,
                     alphaQuality = 100,
                     exact = true,
                     threadLevel = 1
                 ),
                 preset = WebPPreset.WEBP_PRESET_PICTURE
             )
-            frames.forEachIndexed { index, bitmap ->
-                val timestampMs = index.toLong() * durationMs / frames.size
-                encoder.addFrame(timestampMs, bitmap)
+            frames.forEach { frame ->
+                encoder.addFrame(frame.timestampMs, frame.bitmap)
             }
             encoder.assemble(durationMs.toLong(), Uri.fromFile(output))
         } finally {
@@ -148,107 +140,127 @@ object AnimatedStickerEngine {
         }
     }
 
-    private fun decodeFrames(file: File, mime: String, durationMs: Int, count: Int): List<Bitmap> {
-        val frames = ArrayList<Bitmap>(count)
-        try {
-            when {
-                isGif(file, mime) -> {
-                    val primaryDecode = runCatching {
-                        val drawable = GifDrawable(file)
-                        try {
-                            repeat(count) { index ->
-                                val timeMs = (index.toLong() * durationMs / count).toInt()
-                                val decoded = drawable.seekToPositionAndGet(timeMs)
-                                try { frames += normalize(decoded) }
-                                finally { if (!decoded.isRecycled) decoded.recycle() }
-                            }
-                        } finally { drawable.recycle() }
-                    }
-                    if (primaryDecode.isFailure) {
-                        frames.forEach { if (!it.isRecycled) it.recycle() }
-                        frames.clear()
-                        decodeGifWithAndroidMovie(file, durationMs, count).forEach { frames += it }
-                    }
+    private fun decodeTimedFrames(file: File, mime: String, durationMs: Int): List<TimedFrame> {
+        return when {
+            isGif(file, mime) -> decodeGifFrames(file, durationMs)
+            isVideo(file, mime) -> decodeVideoFrames(file, durationMs)
+            else -> {
+                val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+                    ?: error("Unsupported image. Import a GIF, PNG, JPG or WebP.")
+                try {
+                    val normalized = normalize(bitmap)
+                    listOf(
+                        TimedFrame(normalized, 0L),
+                        TimedFrame(normalized.copy(Bitmap.Config.ARGB_8888, false), 500L)
+                    )
+                } finally { bitmap.recycle() }
+            }
+        }
+    }
+
+    private fun decodeGifFrames(file: File, maxDurationMs: Int): List<TimedFrame> {
+        val drawable = runCatching { GifDrawable(file) }.getOrNull()
+        if (drawable != null) {
+            try {
+                val totalFrames = drawable.numberOfFrames.coerceAtLeast(1)
+                val indexes = ArrayList<Int>()
+                val timestamps = ArrayList<Long>()
+                var cursor = 0L
+                for (index in 0 until totalFrames) {
+                    if (cursor >= maxDurationMs) break
+                    indexes += index
+                    timestamps += cursor
+                    val delay = drawable.getFrameDuration(index).takeIf { it > 0 } ?: 100
+                    cursor += delay.toLong()
                 }
-                isVideo(file, mime) -> {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(file.absolutePath)
-                        repeat(count) { index ->
-                            val timeMs = (index.toLong() * durationMs / count)
-                                .coerceAtMost((durationMs - 1).coerceAtLeast(0).toLong())
-                            val timeUs = timeMs * 1_000L
-                            val decoded = if (Build.VERSION.SDK_INT >= 28) {
-                                runCatching {
-                                    retriever.getScaledFrameAtTime(
-                                        timeUs, MediaMetadataRetriever.OPTION_CLOSEST,
-                                        SIZE, SIZE
-                                    )
-                                }.getOrNull() ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                            } else {
-                                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                            } ?: error("Could not decode video frame at ${timeMs}ms.")
-                            try { frames += centerCrop(decoded) } finally { decoded.recycle() }
+                val selected = selectEvenly(indexes, MAX_FRAMES)
+                val frames = ArrayList<TimedFrame>(selected.size)
+                try {
+                    selected.forEach { index ->
+                        val decoded = drawable.seekToFrameAndGet(index)
+                        val normalized = try { normalize(decoded) } finally {
+                            if (!decoded.isRecycled) decoded.recycle()
                         }
-                    } finally { retriever.release() }
+                        frames += TimedFrame(normalized, timestamps[indexes.indexOf(index)])
+                    }
+                    require(frames.size >= 2) { "This GIF contains fewer than two usable frames." }
+                    return frames
+                } catch (error: Exception) {
+                    frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+                    throw error
                 }
-                else -> {
-                    val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                        ?: error("Unsupported image. Import a GIF, PNG, JPG or WebP.")
-                    try {
-                        val first = centerCrop(bitmap)
-                        frames += first
-                        frames += first.copy(Bitmap.Config.ARGB_8888, false)
-                    } finally { bitmap.recycle() }
-                }
+            } finally { drawable.recycle() }
+        }
+        return decodeGifWithMovie(file, maxDurationMs)
+    }
+
+    private fun decodeGifWithMovie(file: File, durationMs: Int): List<TimedFrame> {
+        val movie = Movie.decodeFile(file.absolutePath)
+            ?: throw IllegalArgumentException("Could not decode this GIF with either decoder. Try another GIF file.")
+        val duration = movie.duration().takeIf { it > 0 } ?: durationMs
+        val count = minOf(MAX_FRAMES, maxOf(2, duration.coerceAtMost(maxDurationMs) * VIDEO_FPS / 1_000))
+        val result = ArrayList<TimedFrame>(count)
+        val sourceWidth = movie.width().coerceAtLeast(1)
+        val sourceHeight = movie.height().coerceAtLeast(1)
+        val scale = minOf(SIZE.toFloat() / sourceWidth, SIZE.toFloat() / sourceHeight)
+        val left = (SIZE - sourceWidth * scale) / 2f
+        val top = (SIZE - sourceHeight * scale) / 2f
+        repeat(count) { index ->
+            val timestamp = index.toLong() * duration.coerceAtMost(maxDurationMs) / count
+            movie.setTime(timestamp.toInt())
+            val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(frame)
+                canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                canvas.save()
+                canvas.translate(left, top)
+                canvas.scale(scale, scale)
+                movie.draw(canvas, 0f, 0f)
+                canvas.restore()
+                result += TimedFrame(frame, timestamp)
+            } catch (error: Exception) {
+                frame.recycle()
+                result.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+                throw error
+            }
+        }
+        return result
+    }
+
+    private fun decodeVideoFrames(file: File, durationMs: Int): List<TimedFrame> {
+        val count = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
+        val retriever = MediaMetadataRetriever()
+        val frames = ArrayList<TimedFrame>(count)
+        try {
+            retriever.setDataSource(file.absolutePath)
+            repeat(count) { index ->
+                val timestamp = index.toLong() * durationMs / count
+                val decoded = if (Build.VERSION.SDK_INT >= 28) {
+                    runCatching {
+                        retriever.getScaledFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST,
+                            SIZE, SIZE)
+                    }.getOrNull() ?: retriever.getFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                } else {
+                    retriever.getFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } ?: error("Could not decode video frame at ${timestamp}ms.")
+                try { frames += TimedFrame(centerCrop(decoded), timestamp) } finally { decoded.recycle() }
             }
             require(frames.size >= 2) { "The source does not contain enough frames to animate." }
             return frames
         } catch (error: Throwable) {
-            frames.forEach { if (!it.isRecycled) it.recycle() }
+            frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             throw error
+        } finally { retriever.release() }
+    }
+
+    private fun selectEvenly(values: List<Int>, maxCount: Int): List<Int> {
+        if (values.size <= maxCount) return values
+        return (0 until maxCount).map { index ->
+            values[(index.toLong() * values.size / maxCount).toInt().coerceAtMost(values.lastIndex)]
         }
     }
 
-    /** Secondary GIF decoder using Android's built-in Movie implementation. */
-    private fun decodeGifWithAndroidMovie(file: File, durationMs: Int, count: Int): List<Bitmap> {
-        val movie = Movie.decodeFile(file.absolutePath)
-            ?: throw IllegalArgumentException("Could not decode this GIF with either decoder. Try another GIF file.")
-        val sourceWidth = movie.width().coerceAtLeast(1)
-        val sourceHeight = movie.height().coerceAtLeast(1)
-        val scale = minOf(SIZE.toFloat() / sourceWidth, SIZE.toFloat() / sourceHeight)
-        val drawWidth = sourceWidth * scale
-        val drawHeight = sourceHeight * scale
-        val left = (SIZE - drawWidth) / 2f
-        val top = (SIZE - drawHeight) / 2f
-        val result = ArrayList<Bitmap>(count)
-        try {
-            repeat(count) { index ->
-                val timeMs = (index.toLong() * durationMs / count).toInt()
-                movie.setTime(timeMs)
-                val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-                try {
-                    val canvas = Canvas(frame)
-                    canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-                    canvas.save()
-                    canvas.translate(left, top)
-                    canvas.scale(scale, scale)
-                    movie.draw(canvas, 0f, 0f)
-                    canvas.restore()
-                    result += frame
-                } catch (error: Exception) {
-                    frame.recycle()
-                    throw error
-                }
-            }
-            require(result.size >= 2) { "The GIF did not contain enough animation frames." }
-            return result
-        } catch (error: Exception) {
-            result.forEach { if (!it.isRecycled) it.recycle() }
-            throw error
-        }
-    }
     private fun normalize(source: Bitmap): Bitmap {
         val target = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(target)
