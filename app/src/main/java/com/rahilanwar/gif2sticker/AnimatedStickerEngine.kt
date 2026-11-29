@@ -198,7 +198,7 @@ object AnimatedStickerEngine {
         val movie = Movie.decodeFile(file.absolutePath)
             ?: throw IllegalArgumentException("Could not decode this GIF with either decoder. Try another GIF file.")
         val duration = movie.duration().takeIf { it > 0 } ?: durationMs
-        val count = minOf(MAX_FRAMES, maxOf(2, duration.coerceAtMost(maxDurationMs) * VIDEO_FPS / 1_000))
+        val count = minOf(MAX_FRAMES, maxOf(2, duration.coerceAtMost(durationMs) * VIDEO_FPS / 1_000))
         val result = ArrayList<TimedFrame>(count)
         val sourceWidth = movie.width().coerceAtLeast(1)
         val sourceHeight = movie.height().coerceAtLeast(1)
@@ -206,7 +206,7 @@ object AnimatedStickerEngine {
         val left = (SIZE - sourceWidth * scale) / 2f
         val top = (SIZE - sourceHeight * scale) / 2f
         repeat(count) { index ->
-            val timestamp = index.toLong() * duration.coerceAtMost(maxDurationMs) / count
+            val timestamp = index.toLong() * duration.coerceAtMost(durationMs) / count
             movie.setTime(timestamp.toInt())
             val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             try {
