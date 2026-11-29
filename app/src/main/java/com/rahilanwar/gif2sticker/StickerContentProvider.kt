@@ -51,8 +51,12 @@ class StickerContentProvider : ContentProvider() {
         val prefs = ctx.getSharedPreferences("gif2sticker_library", 0)
         val array = org.json.JSONArray(prefs.getString("stickers", "[]"))
         return (0 until array.length()).mapNotNull { index ->
-            val path = array.optJSONObject(index)?.optString("path") ?: return@mapNotNull null
-            File(path).takeIf { it.isFile && it.extension.equals("webp", true) }
+            val path = array.optJSONObject(index)?.optString("path")?.takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            File(path).takeIf { file ->
+                file.isFile && file.extension.equals("webp", true) &&
+                    file.length() in 1..(500L * 1024L) && isAnimatedWebp(file)
+            }
         }.takeLast(MAX_PACK_STICKERS)
     }
 
@@ -65,7 +69,10 @@ class StickerContentProvider : ContentProvider() {
             META -> {
                 val cursor = MatrixCursor(arrayOf(C_ID,C_NAME,C_PUBLISHER,C_ICON,C_ANDROID,C_IOS,C_EMAIL,C_WEBSITE,C_PRIVACY,C_LICENSE,C_VERSION,C_AVOID_CACHE,C_ANIMATED))
                 if (files.size >= MIN_PACK_STICKERS && (segments.size == 1 || segments.getOrNull(1) == PACK_ID)) {
-                    cursor.addRow(arrayOf(PACK_ID,"My Stickers","Gif2Sticker",TRAY,null,null,null,null,null,null,"1",0,1))
+                    // A changing version tells WhatsApp to refresh this existing pack.
+                    val version = files.joinToString("|") { file -> "${file.name}:${file.length()}:${file.lastModified()}" }
+                        .hashCode().toUInt().toString()
+                    cursor.addRow(arrayOf(PACK_ID,"My Stickers","Gif2Sticker",TRAY,null,null,null,null,null,null,version,1,1))
                 }
                 cursor
             }
@@ -92,12 +99,28 @@ class StickerContentProvider : ContentProvider() {
         if (segments.size != 3 || segments[0] != ASSET || segments[1] != PACK_ID) throw FileNotFoundException("Unknown sticker asset.")
         val files = stickerFiles()
         if (files.size < MIN_PACK_STICKERS) throw FileNotFoundException("Add at least three stickers first.")
-        val file = if (segments[2] == TRAY) createTrayIcon(files.first()) else files.firstOrNull { it.name == segments[2] }
-            ?: throw FileNotFoundException("Sticker not found.")
+        val file = if (segments[2] == TRAY) {
+            createTrayIcon(files.first())
+        } else {
+            files.firstOrNull { it.name == segments[2] }
+                ?: throw FileNotFoundException("Sticker not found.")
+        }
         if (!file.exists()) throw FileNotFoundException("Sticker asset is missing.")
         val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         return AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH)
     }
+
+    private fun isAnimatedWebp(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val header = ByteArray(12)
+            if (input.read(header) != 12 ||
+                String(header, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                String(header, 8, 4, Charsets.US_ASCII) != "WEBP") return@runCatching false
+        }
+        val bytes = file.readBytes()
+        val chunks = String(bytes, Charsets.ISO_8859_1)
+        chunks.contains("ANIM") && chunks.contains("ANMF")
+    }.getOrDefault(false)
 
     private fun createTrayIcon(firstSticker: File): File {
         val ctx = context ?: throw FileNotFoundException("No context.")
