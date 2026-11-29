@@ -20,8 +20,7 @@ import com.aureusapps.android.webpandroid.encoder.WebPPreset
 import java.io.File
 
 /**
- * Bounded-work animated WebP conversion. Decode once, then make at most
- * nine encode attempts (3 frame budgets x 3 quality levels).
+ * Bounded-work animated WebP conversion. Decode once, then make at most three encode attempts.
  */
 object AnimatedStickerEngine {
     private const val SIZE = 512
@@ -29,9 +28,9 @@ object AnimatedStickerEngine {
     private const val MAX_DURATION_MS = 10_000
     private const val MIN_DURATION_MS = 200
     // Keep substantially more temporal samples than the old 12-frame cap.
-    // 60 frames gives up to 20 fps for a 3-second sticker and 6 fps at 10s.
-    private const val MAX_FRAMES = 60
-    private const val VIDEO_FPS = 20
+    // Bounded frame budget: 15 fps for short clips, capped for WhatsApp's 10s limit.
+    private const val MAX_FRAMES = 48
+    private const val VIDEO_FPS = 15
 
     private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
@@ -51,10 +50,10 @@ object AnimatedStickerEngine {
         var lastSize = 0L
         var lastError: Throwable? = null
         try {
-            // Preserve the full sampled frame sequence. Dropping from 12 to 8/5/2
-            // frames was the main cause of visibly jerky, non-original motion.
-            // Spend the compression budget on quality, not motion.
-            for (quality in listOf(78f, 68f, 58f, 48f, 38f, 28f, 20f, 14f)) {
+            // Encode at most three times. The old eight-pass loop repeatedly
+            // recompressed identical frames and caused multi-minute waits.
+            // Keep frame timing fixed; lower quality only when the file is too large.
+            for (quality in listOf(68f, 54f, 40f)) {
                 output.delete()
                 try {
                     encodeFrames(context, frames, duration, quality, output)
@@ -99,7 +98,7 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 6,
+                    method = 4,
                     alphaQuality = 100,
                     exact = true,
                     threadLevel = 1
@@ -159,8 +158,11 @@ object AnimatedStickerEngine {
     }
 
     private fun decodeGifFrames(file: File, maxDurationMs: Int): List<TimedFrame> {
-        val drawable = runCatching { GifDrawable(file) }.getOrNull()
-        if (drawable != null) {
+        // A decoder can open a GIF successfully and still fail later while
+        // seeking/compositing a frame. Treat the entire primary decode as one
+        // attempt, and fall back if any frame fails.
+        val primary = runCatching {
+            val drawable = GifDrawable(file)
             try {
                 val totalFrames = drawable.numberOfFrames.coerceAtLeast(1)
                 val indexes = ArrayList<Int>()
@@ -184,14 +186,24 @@ object AnimatedStickerEngine {
                         frames += TimedFrame(normalized, timestamps[indexes.indexOf(index)])
                     }
                     require(frames.size >= 2) { "This GIF contains fewer than two usable frames." }
-                    return frames
-                } catch (error: Exception) {
+                    frames
+                } catch (error: Throwable) {
                     frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
                     throw error
                 }
-            } finally { drawable.recycle() }
+            } finally {
+                drawable.recycle()
+            }
         }
-        return decodeGifWithMovie(file, maxDurationMs)
+        return primary.getOrElse { primaryError ->
+            runCatching { decodeGifWithMovie(file, maxDurationMs) }.getOrElse { fallbackError ->
+                fallbackError.addSuppressed(primaryError)
+                throw IllegalArgumentException(
+                    "This GIF could not be decoded. Try importing the original GIF file again.",
+                    fallbackError
+                )
+            }
+        }
     }
 
     private fun decodeGifWithMovie(file: File, durationMs: Int): List<TimedFrame> {
