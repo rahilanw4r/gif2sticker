@@ -50,10 +50,9 @@ object AnimatedStickerEngine {
         var lastSize = 0L
         var lastError: Throwable? = null
         try {
-            // Encode at most three times. The old eight-pass loop repeatedly
-            // recompressed identical frames and caused multi-minute waits.
-            // Keep frame timing fixed; lower quality only when the file is too large.
-            for (quality in listOf(68f, 54f, 40f)) {
+            // Encode with progressive quality tiers: 68f, 54f, 40f, 28f.
+            // Bounded passes keep frame timing fixed and guarantee fitting 500 KB.
+            for (quality in listOf(68f, 54f, 40f, 28f)) {
                 output.delete()
                 try {
                     encodeFrames(context, frames, duration, quality, output)
@@ -129,9 +128,20 @@ object AnimatedStickerEngine {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
-            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            require(duration > 0L) { "The downloaded video has no readable video track. Try downloading the post again." }
-            duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val extracted = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (extracted > 0L) {
+                extracted.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            } else {
+                // If METADATA_KEY_DURATION is unpopulated (common in short Twitter GIF MP4s),
+                // verify that the first frame decodes and fallback to 2,000 ms.
+                val testFrame = retriever.getFrameAtTime(0L)
+                if (testFrame != null) {
+                    testFrame.recycle()
+                    2_000
+                } else {
+                    throw IllegalArgumentException("The downloaded video has no readable video track. Try downloading the post again.")
+                }
+            }
         } catch (error: Exception) {
             throw IllegalArgumentException("The downloaded video is invalid or uses an unsupported codec.", error)
         } finally {
@@ -158,13 +168,20 @@ object AnimatedStickerEngine {
     }
 
     private fun decodeGifFrames(file: File, maxDurationMs: Int): List<TimedFrame> {
-        // A decoder can open a GIF successfully and still fail later while
-        // seeking/compositing a frame. Treat the entire primary decode as one
-        // attempt, and fall back if any frame fails.
         val primary = runCatching {
             val drawable = GifDrawable(file)
             try {
                 val totalFrames = drawable.numberOfFrames.coerceAtLeast(1)
+                if (totalFrames <= 1) {
+                    val single = drawable.seekToFrameAndGet(0)
+                    val normalized = try { normalize(single) } finally {
+                        if (!single.isRecycled) single.recycle()
+                    }
+                    return@runCatching listOf(
+                        TimedFrame(normalized, 0L),
+                        TimedFrame(normalized.copy(Bitmap.Config.ARGB_8888, false), 500L)
+                    )
+                }
                 val indexes = ArrayList<Int>()
                 val timestamps = ArrayList<Long>()
                 var cursor = 0L
@@ -184,6 +201,10 @@ object AnimatedStickerEngine {
                             if (!decoded.isRecycled) decoded.recycle()
                         }
                         frames += TimedFrame(normalized, timestamps[indexes.indexOf(index)])
+                    }
+                    if (frames.size < 2 && frames.isNotEmpty()) {
+                        val first = frames.first().bitmap
+                        frames += TimedFrame(first.copy(Bitmap.Config.ARGB_8888, false), 500L)
                     }
                     require(frames.size >= 2) { "This GIF contains fewer than two usable frames." }
                     frames
@@ -245,18 +266,33 @@ object AnimatedStickerEngine {
         val frames = ArrayList<TimedFrame>(count)
         try {
             retriever.setDataSource(file.absolutePath)
+            var lastSuccessfulBitmap: Bitmap? = null
+            // Ensure timestampUs never lands exactly at or past EOF where retriever returns null
+            val safeDurationUs = (durationMs.toLong() * 1_000L - 40_000L).coerceAtLeast(0L)
             repeat(count) { index ->
-                val timestamp = index.toLong() * durationMs / count
+                val timestampUs = if (count > 1) index.toLong() * safeDurationUs / (count - 1) else 0L
+                val timestampMs = timestampUs / 1_000L
                 val decoded = if (Build.VERSION.SDK_INT >= 28) {
                     runCatching {
-                        retriever.getScaledFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST,
-                            SIZE, SIZE)
-                    }.getOrNull() ?: retriever.getFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                        retriever.getScaledFrameAtTime(
+                            timestampUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST,
+                            SIZE,
+                            SIZE
+                        )
+                    }.getOrNull() ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
                 } else {
-                    retriever.getFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
-                        ?: retriever.getFrameAtTime(timestamp * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } ?: error("Could not decode video frame at ${timestamp}ms.")
-                try { frames += TimedFrame(centerCrop(decoded), timestamp) } finally { decoded.recycle() }
+                    retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } ?: lastSuccessfulBitmap?.copy(Bitmap.Config.ARGB_8888, true)
+                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+
+                if (decoded != null) {
+                    val cropped = centerCrop(decoded)
+                    if (decoded !== cropped) decoded.recycle()
+                    lastSuccessfulBitmap = cropped
+                    frames += TimedFrame(cropped, timestampMs)
+                }
             }
             require(frames.size >= 2) { "The source does not contain enough frames to animate." }
             return frames

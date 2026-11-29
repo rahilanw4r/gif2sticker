@@ -153,107 +153,194 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private data class XCandidate(
+        val url: String,
+        val isGif: Boolean,
+        val isVideo: Boolean
+    )
+
     private suspend fun downloadXMedia(postUrl: String): MediaItem = withContext(Dispatchers.IO) {
-        val id = Regex("""(?:twitter\.com|x\.com)/[^/]+/status/(\d+)""", RegexOption.IGNORE_CASE)
+        val id = Regex("""(?:status|statuses)/(\d+)""", RegexOption.IGNORE_CASE)
             .find(postUrl.trim())?.groupValues?.get(1)
             ?: error("Paste a valid public X post URL.")
 
-        val apiConnection = (URL("https://api.fxtwitter.com/2/status/$id").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000
-            readTimeout = 18_000
-            setRequestProperty("User-Agent", "Gif2Sticker-Android/0.4")
-            setRequestProperty("Accept", "application/json")
+        val payload = fetchXPostPayload(id)
+        val candidate = resolveXMedia(payload, id)
+            ?: error("No downloadable video, GIF or photo was found in this X post.")
+
+        downloadMediaFile(id, candidate)
+    }
+
+    private fun fetchXPostPayload(id: String): JSONObject {
+        val endpoints = listOf(
+            "https://api.fxtwitter.com/2/status/$id",
+            "https://api.fxtwitter.com/status/$id"
+        )
+        var lastError: Exception? = null
+        for (endpoint in endpoints) {
+            try {
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 12_000
+                    readTimeout = 18_000
+                    setRequestProperty("User-Agent", "Gif2Sticker-Android/0.5")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.disconnect()
+                if (code in 200..299 && body.isNotBlank()) {
+                    val json = JSONObject(body)
+                    val status = json.optJSONObject("status") ?: json.optJSONObject("tweet") ?: json
+                    if (status.has("media") || status.has("id")) {
+                        return json
+                    }
+                }
+            } catch (error: Exception) {
+                lastError = error
+            }
         }
-        val payload = try {
-            val code = apiConnection.responseCode
-            val stream = if (code in 200..299) apiConnection.inputStream else apiConnection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) error("X lookup failed (HTTP $code). The post may be private or unavailable.")
-            JSONObject(body)
-        } finally { apiConnection.disconnect() }
+        throw lastError ?: IllegalStateException("X lookup failed. The post may be private, deleted, or unavailable.")
+    }
 
-        val status = payload.optJSONObject("status") ?: error("X did not return public post data.")
-        val media = status.optJSONObject("media") ?: error("This X post has no downloadable media.")
-        var mediaUrl: String? = null
-        var declaredType = ""
-        var extension = "bin"
+    private fun resolveXMedia(payload: JSONObject, id: String): XCandidate? {
+        val status = payload.optJSONObject("status") ?: payload.optJSONObject("tweet") ?: payload
+        val media = status.optJSONObject("media")
 
-        // FxTwitter represents native X GIFs as MP4 video entries with type=gif.
-        // Prefer the videos array, selecting a direct MP4/WebM (never HLS/m3u8).
-        val videos = media.optJSONArray("videos")
+        var gifCandidate: XCandidate? = null
+        var videoCandidate: XCandidate? = null
+        var photoCandidate: XCandidate? = null
+
+        // 1. Inspect 'videos' array
+        val videos = media?.optJSONArray("videos")
         if (videos != null) {
             for (i in 0 until videos.length()) {
                 val entry = videos.optJSONObject(i) ?: continue
-                val formats = entry.optJSONArray("formats")
-                val candidates = (0 until (formats?.length() ?: 0)).mapNotNull { j ->
-                    formats?.optJSONObject(j)
-                }.filter { candidate ->
-                    candidate.optString("container").equals("mp4", true) &&
-                        candidate.optString("codec").lowercase() in setOf("", "h264") &&
-                        candidate.optString("url").startsWith("https://")
-                }
-                // Android devices reliably decode H.264 MP4. Do not select HEVC,
-                // AV1, VP9 or HLS merely because it has a higher bitrate.
-                val chosen = candidates.maxByOrNull { it.optInt("bitrate") }
-                mediaUrl = chosen?.optString("url")?.takeIf { it.startsWith("https://") }
-                    ?: entry.optString("transcode_url").takeIf { it.startsWith("https://") }
-                    ?: entry.optString("url").takeIf { it.startsWith("https://") }
-                declaredType = entry.optString("type")
-                extension = "mp4"
-                if (mediaUrl != null) break
+                val cand = parseMediaEntry(entry) ?: continue
+                if (cand.isGif && gifCandidate == null) gifCandidate = cand
+                else if (cand.isVideo && videoCandidate == null) videoCandidate = cand
             }
         }
 
-        // Older/alternate API shapes place GIF entries in media.all.
-        if (mediaUrl == null) {
-            val all = media.optJSONArray("all")
-            if (all != null) for (i in 0 until all.length()) {
+        // 2. Inspect 'all' array (many API versions place GIFs in media.all)
+        val all = media?.optJSONArray("all")
+        if (all != null) {
+            for (i in 0 until all.length()) {
                 val entry = all.optJSONObject(i) ?: continue
-                val type = entry.optString("type")
-                if (type != "gif" && type != "video") continue
-                val formats = entry.optJSONArray("formats")
-                val candidates = (0 until (formats?.length() ?: 0)).mapNotNull { j ->
-                    formats?.optJSONObject(j)
-                }.filter { candidate ->
-                    candidate.optString("container").equals("mp4", true) &&
-                        candidate.optString("codec").lowercase() in setOf("", "h264") &&
-                        candidate.optString("url").startsWith("https://")
-                }
-                val chosen = candidates.maxByOrNull { it.optInt("bitrate") }
-                mediaUrl = chosen?.optString("url")?.takeIf { it.startsWith("https://") }
-                    ?: entry.optString("transcode_url").takeIf { it.startsWith("https://") }
-                    ?: entry.optString("url").takeIf { it.startsWith("https://") }
-                declaredType = type
-                extension = "mp4"
-                if (mediaUrl != null) break
+                val cand = parseMediaEntry(entry) ?: continue
+                if (cand.isGif && gifCandidate == null) gifCandidate = cand
+                else if (cand.isVideo && videoCandidate == null) videoCandidate = cand
+                else if (!cand.isGif && !cand.isVideo && photoCandidate == null) photoCandidate = cand
             }
         }
 
-        // Fall back to the first actual photo only when there is no video/GIF.
-        if (mediaUrl == null) {
-            val photos = media.optJSONArray("photos")
-            if (photos != null && photos.length() > 0) {
-                val photo = photos.optJSONObject(0)
-                mediaUrl = photo?.optString("url")?.takeIf { it.startsWith("https://") }
-                declaredType = "photo"
-                extension = "bin"
+        // 3. Inspect 'photos' array (Twitter/FxTwitter sometimes marks GIFs under photos)
+        val photos = media?.optJSONArray("photos")
+        if (photos != null) {
+            for (i in 0 until photos.length()) {
+                val entry = photos.optJSONObject(i) ?: continue
+                val cand = parseMediaEntry(entry) ?: continue
+                if (cand.isGif && gifCandidate == null) gifCandidate = cand
+                else if (photoCandidate == null) photoCandidate = cand
             }
         }
-        val directUrl = mediaUrl ?: error("No direct downloadable video, GIF or photo was found.")
 
+        // 4. Fallback search: Check if any media entry or string has a tweet_video thumbnail
+        if (gifCandidate == null) {
+            val rawPayload = payload.toString()
+            val thumbMatch = Regex("""tweet_video_thumb/([a-zA-Z0-9_-]+)\.(?:jpg|jpeg|png)""", RegexOption.IGNORE_CASE)
+                .find(rawPayload)?.groupValues?.get(1)
+            if (thumbMatch != null) {
+                gifCandidate = XCandidate(
+                    url = "https://video.twimg.com/tweet_video/$thumbMatch.mp4",
+                    isGif = true,
+                    isVideo = false
+                )
+            }
+        }
+
+        // Prioritize animated GIF > video > photo
+        return gifCandidate ?: videoCandidate ?: photoCandidate
+    }
+
+    private fun parseMediaEntry(entry: JSONObject): XCandidate? {
+        val type = entry.optString("type").lowercase()
+        val formats = entry.optJSONArray("formats")
+        val formatsList = (0 until (formats?.length() ?: 0)).mapNotNull { formats?.optJSONObject(it) }
+
+        // Find best H.264 MP4 candidate from formats
+        val mp4Candidates = formatsList.filter { candidate ->
+            val container = candidate.optString("container").lowercase()
+            val codec = candidate.optString("codec").lowercase()
+            val url = candidate.optString("url")
+            (container == "mp4" || url.contains(".mp4", true)) &&
+                codec in setOf("", "h264", "avc1") &&
+                url.startsWith("https://")
+        }
+        val bestMp4FromFormats = mp4Candidates.maxByOrNull { it.optInt("bitrate") }?.optString("url")
+            ?.takeIf { it.startsWith("https://") }
+
+        val directUrl = entry.optString("url")
+        val transcodeUrl = entry.optString("transcode_url")
+        val thumbnailUrl = entry.optString("thumbnail_url")
+
+        val isTwitterGif = type == "gif" ||
+            directUrl.contains("tweet_video") ||
+            thumbnailUrl.contains("tweet_video_thumb") ||
+            directUrl.contains("tweet_video_thumb")
+
+        if (isTwitterGif) {
+            // If it's a Twitter GIF, resolve the actual MP4 video loop
+            val thumbMatch = Regex("""tweet_video_thumb/([a-zA-Z0-9_-]+)\.(?:jpg|jpeg|png)""", RegexOption.IGNORE_CASE)
+                .find(if (thumbnailUrl.isNotBlank()) thumbnailUrl else directUrl)?.groupValues?.get(1)
+            val gifVideoUrl = when {
+                directUrl.contains("video.twimg.com/tweet_video/") && directUrl.startsWith("https://") -> directUrl
+                bestMp4FromFormats != null -> bestMp4FromFormats
+                thumbMatch != null -> "https://video.twimg.com/tweet_video/$thumbMatch.mp4"
+                transcodeUrl.startsWith("https://") && (transcodeUrl.endsWith(".mp4", true) || transcodeUrl.endsWith(".gif", true)) -> transcodeUrl
+                directUrl.startsWith("https://") && !directUrl.contains(".jpg", true) && !directUrl.contains(".png", true) -> directUrl
+                else -> null
+            }
+            if (gifVideoUrl != null) {
+                return XCandidate(url = gifVideoUrl, isGif = true, isVideo = false)
+            }
+        }
+
+        // Standard video candidate
+        if (type == "video" || directUrl.contains("/vid/") || directUrl.endsWith(".mp4", true)) {
+            val videoUrl = bestMp4FromFormats
+                ?: transcodeUrl.takeIf { it.startsWith("https://") && it.endsWith(".mp4", true) }
+                ?: directUrl.takeIf { it.startsWith("https://") && !it.contains(".m3u8", true) }
+            if (videoUrl != null) {
+                return XCandidate(url = videoUrl, isGif = false, isVideo = true)
+            }
+        }
+
+        // Photo candidate
+        if (directUrl.startsWith("https://") && !directUrl.contains(".m3u8", true)) {
+            return XCandidate(url = directUrl, isGif = false, isVideo = false)
+        }
+
+        return null
+    }
+
+    private fun downloadMediaFile(id: String, candidate: XCandidate): MediaItem {
         val temp = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${System.currentTimeMillis()}.download")
-        val connection = (URL(directUrl).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(candidate.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Mozilla/5.0 Gif2Sticker/0.4")
+            setRequestProperty("User-Agent", "Mozilla/5.0 Gif2Sticker/0.5")
         }
         try {
             val code = connection.responseCode
             if (code !in 200..299) error("Media server returned HTTP $code.")
             val contentType = connection.contentType?.substringBefore(';')?.lowercase().orEmpty()
-            if (contentType.contains("mpegurl") || directUrl.substringBefore('?').endsWith(".m3u8", true)) {
-                error("This post only returned an HLS stream. A direct MP4/WebM file is required.")
+            if (contentType.contains("mpegurl") || candidate.url.substringBefore('?').endsWith(".m3u8", true)) {
+                error("This post only returned an HLS stream. A direct MP4 or GIF file is required.")
+            }
+            if (contentType.contains("html")) {
+                error("The server returned a web page instead of media. The media may be unavailable.")
             }
             val expected = connection.contentLengthLong
             if (expected > MAX_DOWNLOAD_BYTES) error("Media exceeds the 100 MB download limit.")
@@ -274,9 +361,11 @@ class MainActivity : ComponentActivity() {
             val detected = detectMediaMime(temp)
             val finalMime = when {
                 detected != null -> detected
+                candidate.isGif -> "video/mp4"
                 contentType == "image/gif" -> "image/gif"
                 contentType.startsWith("video/") -> contentType
-                else -> error("The server returned an unsupported file instead of media.")
+                contentType.startsWith("image/") -> contentType
+                else -> "video/mp4"
             }
             val actualExt = when (finalMime) {
                 "image/gif" -> "gif"
@@ -291,7 +380,12 @@ class MainActivity : ComponentActivity() {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
-            val item = MediaItem("X post $id", target.absolutePath, finalMime, target.length())
+            val displayName = when {
+                candidate.isGif -> "X GIF $id"
+                candidate.isVideo -> "X video $id"
+                else -> "X post $id"
+            }
+            val item = MediaItem(displayName, target.absolutePath, finalMime, target.length())
             withContext(Dispatchers.Main) { saveMedia(loadMedia().reversed() + item) }
             item
         } catch (error: Exception) {

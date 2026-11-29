@@ -10,8 +10,8 @@ android {
         applicationId = "com.rahilanwar.gif2sticker"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
     }
     signingConfigs {
         create("release") {
@@ -53,5 +53,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("pl.droidsonroids.gif:android-gif-drawable:1.2.29")
     implementation("com.aureusapps.android:webp-android:1.1.2")
+    testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
