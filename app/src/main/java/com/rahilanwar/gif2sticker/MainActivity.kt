@@ -1,15 +1,21 @@
 package com.rahilanwar.gif2sticker
 
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
+import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,12 +23,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import kotlinx.coroutines.Dispatchers
@@ -168,22 +179,21 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until videos.length()) {
                 val entry = videos.optJSONObject(i) ?: continue
                 val formats = entry.optJSONArray("formats")
-                var chosen: JSONObject? = null
-                if (formats != null) {
-                    for (j in 0 until formats.length()) {
-                        val candidate = formats.optJSONObject(j) ?: continue
-                        val container = candidate.optString("container").lowercase()
-                        val url = candidate.optString("url")
-                        if (container in setOf("mp4", "webm") && url.startsWith("https://")) {
-                            if (chosen == null ||
-                                candidate.optInt("bitrate") > chosen!!.optInt("bitrate")) chosen = candidate
-                        }
-                    }
+                val candidates = (0 until (formats?.length() ?: 0)).mapNotNull { j ->
+                    formats?.optJSONObject(j)
+                }.filter { candidate ->
+                    candidate.optString("container").equals("mp4", true) &&
+                        candidate.optString("codec").lowercase() in setOf("", "h264") &&
+                        candidate.optString("url").startsWith("https://")
                 }
+                // Android devices reliably decode H.264 MP4. Do not select HEVC,
+                // AV1, VP9 or HLS merely because it has a higher bitrate.
+                val chosen = candidates.maxByOrNull { it.optInt("bitrate") }
                 mediaUrl = chosen?.optString("url")?.takeIf { it.startsWith("https://") }
+                    ?: entry.optString("transcode_url").takeIf { it.startsWith("https://") }
                     ?: entry.optString("url").takeIf { it.startsWith("https://") }
                 declaredType = entry.optString("type")
-                extension = chosen?.optString("container")?.takeIf { it in setOf("mp4", "webm") } ?: "mp4"
+                extension = "mp4"
                 if (mediaUrl != null) break
             }
         }
@@ -196,19 +206,19 @@ class MainActivity : ComponentActivity() {
                 val type = entry.optString("type")
                 if (type != "gif" && type != "video") continue
                 val formats = entry.optJSONArray("formats")
-                var chosen: JSONObject? = null
-                if (formats != null) for (j in 0 until formats.length()) {
-                    val candidate = formats.optJSONObject(j) ?: continue
-                    if (candidate.optString("container").lowercase() in setOf("mp4", "webm") &&
-                        candidate.optString("url").startsWith("https://")) {
-                        if (chosen == null || candidate.optInt("bitrate") > chosen!!.optInt("bitrate")) chosen = candidate
-                    }
+                val candidates = (0 until (formats?.length() ?: 0)).mapNotNull { j ->
+                    formats?.optJSONObject(j)
+                }.filter { candidate ->
+                    candidate.optString("container").equals("mp4", true) &&
+                        candidate.optString("codec").lowercase() in setOf("", "h264") &&
+                        candidate.optString("url").startsWith("https://")
                 }
+                val chosen = candidates.maxByOrNull { it.optInt("bitrate") }
                 mediaUrl = chosen?.optString("url")?.takeIf { it.startsWith("https://") }
                     ?: entry.optString("transcode_url").takeIf { it.startsWith("https://") }
                     ?: entry.optString("url").takeIf { it.startsWith("https://") }
                 declaredType = type
-                extension = chosen?.optString("container")?.takeIf { it in setOf("mp4", "webm") } ?: "bin"
+                extension = "mp4"
                 if (mediaUrl != null) break
             }
         }
@@ -295,18 +305,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun addToWhatsApp() {
-        if (loadStickers().size < 3) {
-            Toast.makeText(this, "Create at least 3 stickers first.", Toast.LENGTH_LONG).show()
+        val stickerCount = loadStickers().size
+        if (stickerCount < 3) {
+            Toast.makeText(this, "Create at least 3 animated stickers first.", Toast.LENGTH_LONG).show()
             return
         }
-        val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
+        val base = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
             putExtra("sticker_pack_id", "personal_library")
             putExtra("sticker_pack_authority", "$packageName.stickercontentprovider")
             putExtra("sticker_pack_name", "My Stickers")
         }
-        try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
-            Toast.makeText(this, "WhatsApp is not installed or does not support sticker import.", Toast.LENGTH_LONG).show()
+        val targets = listOf("com.whatsapp", "com.whatsapp.w4b")
+        for (target in targets) {
+            val intent = Intent(base).setPackage(target)
+            if (intent.resolveActivity(packageManager) != null) {
+                try {
+                    startActivity(intent)
+                    Toast.makeText(this, "Continue in WhatsApp to confirm adding My Stickers.", Toast.LENGTH_LONG).show()
+                    return
+                } catch (error: Exception) {
+                    android.util.Log.e("Gif2Sticker", "Could not open sticker import in $target", error)
+                }
+            }
         }
+        Toast.makeText(this, "WhatsApp was not found or does not support sticker import. Update WhatsApp and try again.", Toast.LENGTH_LONG).show()
     }
 
     private fun deleteMedia(item: MediaItem) {
@@ -348,6 +370,7 @@ private fun Gif2StickerHome(
     var xUrl by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("Paste a public X post link or import media from your device.") }
     var busy by remember { mutableStateOf(false) }
+    var previewSticker by remember { mutableStateOf<StickerItem?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -445,6 +468,7 @@ private fun Gif2StickerHome(
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                         Text("${formatBytes(item.size)} • Animated WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    IconButton(onClick = { previewSticker = item }) { Icon(Icons.Default.Visibility, "Preview animated sticker") }
                                     IconButton(onClick = { shareSticker(item) }) { Icon(Icons.Default.Share, "Export WebP file") }
                                     IconButton(onClick = { deleteSticker(item); stickers.remove(item) }) { Icon(Icons.Default.Delete, "Delete sticker") }
                                 }
@@ -452,6 +476,55 @@ private fun Gif2StickerHome(
                         }
                     }
                 }
+            }
+        }
+    }
+    previewSticker?.let { item ->
+        AnimatedStickerPreviewDialog(file = File(item.path), title = item.name, onDismiss = { previewSticker = null })
+    }
+}
+
+@Composable
+private fun AnimatedStickerPreviewDialog(file: File, title: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val imageView = remember(file.absolutePath) {
+        ImageView(context).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        }
+    }
+    DisposableEffect(file.absolutePath) {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
+                imageView.setImageDrawable(drawable)
+                (drawable as? AnimatedImageDrawable)?.start()
+            } else {
+                imageView.setImageBitmap(BitmapFactory.decodeFile(file.absolutePath))
+            }
+        } catch (error: Exception) {
+            android.util.Log.e("Gif2Sticker", "Sticker preview failed", error)
+        }
+        onDispose {
+            (imageView.drawable as? AnimatedImageDrawable)?.stop()
+            imageView.setImageDrawable(null)
+        }
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(0.88f),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                AndroidView(
+                    factory = { imageView },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 360.dp)
+                )
+                Text("Animated WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onDismiss) { Text("Close") }
             }
         }
     }
