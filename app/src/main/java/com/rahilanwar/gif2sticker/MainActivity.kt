@@ -392,6 +392,7 @@ private fun Gif2StickerHome(
     var busy by remember { mutableStateOf(false) }
     var previewSticker by remember { mutableStateOf<StickerItem?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching { importMedia(uri) }
