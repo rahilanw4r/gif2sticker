@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Movie
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -123,10 +124,14 @@ object AnimatedStickerEngine {
     }
 
     private fun gifDuration(file: File): Int {
-        val drawable = try { GifDrawable(file) } catch (error: Exception) {
-            throw IllegalArgumentException("This GIF is invalid or cannot be decoded.", error)
-        }
-        return try { drawable.duration.takeIf { it > 0 } ?: 1_000 } finally { drawable.recycle() }
+        runCatching {
+            val drawable = GifDrawable(file)
+            try { drawable.duration.takeIf { it > 0 } ?: 1_000 }
+            finally { drawable.recycle() }
+        }.getOrNull()?.let { return it }
+        val movie = Movie.decodeFile(file.absolutePath)
+            ?: throw IllegalArgumentException("This GIF is invalid or cannot be decoded.")
+        return movie.duration().takeIf { it > 0 } ?: 1_000
     }
 
     private fun videoDuration(file: File): Int {
@@ -148,16 +153,22 @@ object AnimatedStickerEngine {
         try {
             when {
                 isGif(file, mime) -> {
-                    val drawable = try { GifDrawable(file) } catch (error: Exception) {
-                        throw IllegalArgumentException("Could not decode this GIF. Try saving the original GIF and importing it.", error)
+                    val primaryDecode = runCatching {
+                        val drawable = GifDrawable(file)
+                        try {
+                            repeat(count) { index ->
+                                val timeMs = (index.toLong() * durationMs / count).toInt()
+                                val decoded = drawable.seekToPositionAndGet(timeMs)
+                                try { frames += normalize(decoded) }
+                                finally { if (!decoded.isRecycled) decoded.recycle() }
+                            }
+                        } finally { drawable.recycle() }
                     }
-                    try {
-                        repeat(count) { index ->
-                            val timeMs = (index.toLong() * durationMs / count).toInt()
-                            val decoded = drawable.seekToPositionAndGet(timeMs)
-                            frames += normalize(decoded)
-                        }
-                    } finally { drawable.recycle() }
+                    if (primaryDecode.isFailure) {
+                        frames.forEach { if (!it.isRecycled) it.recycle() }
+                        frames.clear()
+                        decodeGifWithAndroidMovie(file, durationMs, count).forEach { frames += it }
+                    }
                 }
                 isVideo(file, mime) -> {
                     val retriever = MediaMetadataRetriever()
@@ -200,6 +211,44 @@ object AnimatedStickerEngine {
         }
     }
 
+    /** Secondary GIF decoder using Android's built-in Movie implementation. */
+    private fun decodeGifWithAndroidMovie(file: File, durationMs: Int, count: Int): List<Bitmap> {
+        val movie = Movie.decodeFile(file.absolutePath)
+            ?: throw IllegalArgumentException("Could not decode this GIF with either decoder. Try another GIF file.")
+        val sourceWidth = movie.width().coerceAtLeast(1)
+        val sourceHeight = movie.height().coerceAtLeast(1)
+        val scale = minOf(SIZE.toFloat() / sourceWidth, SIZE.toFloat() / sourceHeight)
+        val drawWidth = sourceWidth * scale
+        val drawHeight = sourceHeight * scale
+        val left = (SIZE - drawWidth) / 2f
+        val top = (SIZE - drawHeight) / 2f
+        val result = ArrayList<Bitmap>(count)
+        try {
+            repeat(count) { index ->
+                val timeMs = (index.toLong() * durationMs / count).toInt()
+                movie.setTime(timeMs)
+                val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas = Canvas(frame)
+                    canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                    canvas.save()
+                    canvas.translate(left, top)
+                    canvas.scale(scale, scale)
+                    movie.draw(canvas, 0f, 0f)
+                    canvas.restore()
+                    result += frame
+                } catch (error: Exception) {
+                    frame.recycle()
+                    throw error
+                }
+            }
+            require(result.size >= 2) { "The GIF did not contain enough animation frames." }
+            return result
+        } catch (error: Exception) {
+            result.forEach { if (!it.isRecycled) it.recycle() }
+            throw error
+        }
+    }
     private fun normalize(source: Bitmap): Bitmap {
         val target = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(target)
