@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import pl.droidsonroids.gif.GifDrawable
 import com.aureusapps.android.webpandroid.encoder.WebPAnimEncoder
 import com.aureusapps.android.webpandroid.encoder.WebPAnimEncoderOptions
@@ -17,17 +18,21 @@ import com.aureusapps.android.webpandroid.encoder.WebPMuxAnimParams
 import com.aureusapps.android.webpandroid.encoder.WebPPreset
 import java.io.File
 
-/** Creates real animated WebP stickers with native libwebp, not single-frame Bitmap.compress output. */
+/**
+ * Bounded-work animated WebP conversion. Decode once, then make at most
+ * nine encode attempts (3 frame budgets x 3 quality levels).
+ */
 object AnimatedStickerEngine {
     private const val SIZE = 512
     private const val MAX_BYTES = 500 * 1024L
     private const val MAX_DURATION_MS = 10_000
     private const val MIN_DURATION_MS = 200
-    private const val MAX_FRAMES = 24
+    private const val FRAME_BUDGETS = 12
 
     fun encode(context: Context, source: File, mime: String, output: File): File {
         require(source.isFile && source.length() > 0L) { "Source media is missing or empty." }
         output.parentFile?.mkdirs()
+
         val gif = isGif(source, mime)
         val video = isVideo(source, mime)
         val sourceDuration = when {
@@ -36,40 +41,51 @@ object AnimatedStickerEngine {
             else -> 1_000
         }
         val duration = sourceDuration.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
-        val preferred = minOf(MAX_FRAMES, maxOf(2, duration / 100))
-        val frameCounts = listOf(preferred, 16, 12, 8, 6, 4, 2).distinct().filter { it <= preferred || it == 2 }
+        val frameCount = if (gif || video) {
+            minOf(FRAME_BUDGETS, maxOf(2, duration / 100))
+        } else 2
+
+        val frames = decodeFrames(source, mime, duration, frameCount)
         var lastSize = 0L
         var lastError: Throwable? = null
+        try {
+            // Reduce quality first, then reduce frame count. Never re-decode
+            // the source for each compression attempt.
+            val attempts = listOf(
+                12 to 62f, 12 to 45f, 12 to 30f,
+                8 to 38f, 8 to 25f,
+                5 to 28f, 5 to 18f
+            ).distinct().filter { it.first <= frames.size }
 
-        for (count in frameCounts) {
-            val frames = try {
-                decodeFrames(source, mime, duration, count)
-            } catch (error: Throwable) {
-                lastError = error
-                continue
-            }
-            try {
-                for (quality in listOf(72f, 58f, 45f, 32f, 22f)) {
-                    output.delete()
-                    try {
-                        encodeFrames(context, frames, duration, quality, output)
-                        lastSize = output.length()
-                        validateAnimatedWebp(output)
-                        if (lastSize in 1..MAX_BYTES) return output
-                    } catch (error: Throwable) {
-                        lastError = error
-                        output.delete()
-                    }
+            for ((budget, quality) in attempts) {
+                output.delete()
+                val selected = selectFrames(frames, budget)
+                try {
+                    encodeFrames(context, selected, duration, quality, output)
+                    lastSize = output.length()
+                    validateAnimatedWebp(output)
+                    if (lastSize in 1..MAX_BYTES) return output
+                    lastError = IllegalArgumentException("Animated WebP is larger than 500 KB.")
+                } catch (error: Throwable) {
+                    lastError = error
                 }
-            } finally {
-                frames.forEach { if (!it.isRecycled) it.recycle() }
             }
+        } finally {
+            frames.forEach { if (!it.isRecycled) it.recycle() }
         }
+
         output.delete()
         if (lastSize > MAX_BYTES) {
-            error("The clip is still ${lastSize / 1024} KB after compression. Trim it to a shorter clip and retry.")
+            error("This clip is too detailed for the 500 KB sticker limit. Try a shorter clip.")
         }
-        error("Could not create an animated sticker: ${lastError?.message ?: "unsupported or corrupted media"}")
+        error("Conversion failed: ${lastError?.message ?: "unsupported or corrupted media"}")
+    }
+
+    private fun selectFrames(frames: List<Bitmap>, count: Int): List<Bitmap> {
+        if (count >= frames.size) return frames
+        return (0 until count).map { index ->
+            frames[(index.toLong() * frames.size / count).toInt().coerceAtMost(frames.lastIndex)]
+        }
     }
 
     private fun encodeFrames(context: Context, frames: List<Bitmap>, durationMs: Int, quality: Float, output: File) {
@@ -88,7 +104,7 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 6,
+                    method = 4,
                     alphaQuality = 100,
                     exact = true,
                     threadLevel = 1
@@ -117,10 +133,10 @@ object AnimatedStickerEngine {
         return try {
             retriever.setDataSource(file.absolutePath)
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            require(duration > 0L) { "Android could not read this video's duration." }
+            require(duration > 0L) { "The downloaded video has no readable video track. Try downloading the post again." }
             duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         } catch (error: Exception) {
-            throw IllegalArgumentException("This video could not be opened. Import the original MP4 and retry.", error)
+            throw IllegalArgumentException("The downloaded video is invalid or uses an unsupported codec.", error)
         } finally {
             retriever.release()
         }
@@ -131,11 +147,14 @@ object AnimatedStickerEngine {
         try {
             when {
                 isGif(file, mime) -> {
-                    val drawable = GifDrawable(file)
+                    val drawable = try { GifDrawable(file) } catch (error: Exception) {
+                        throw IllegalArgumentException("Could not decode this GIF. Try saving the original GIF and importing it.", error)
+                    }
                     try {
                         repeat(count) { index ->
                             val timeMs = (index.toLong() * durationMs / count).toInt()
-                            frames += normalize(drawable.seekToPositionAndGet(timeMs))
+                            val decoded = drawable.seekToPositionAndGet(timeMs)
+                            frames += normalize(decoded)
                         }
                     } finally { drawable.recycle() }
                 }
@@ -147,21 +166,24 @@ object AnimatedStickerEngine {
                             val timeMs = (index.toLong() * durationMs / count)
                                 .coerceAtMost((durationMs - 1).coerceAtLeast(0).toLong())
                             val timeUs = timeMs * 1_000L
-                            val decoded = listOf(
-                                MediaMetadataRetriever.OPTION_CLOSEST,
-                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                MediaMetadataRetriever.OPTION_PREVIOUS_SYNC
-                            ).asSequence().mapNotNull { option ->
-                                runCatching { retriever.getFrameAtTime(timeUs, option) }.getOrNull()
-                            }.firstOrNull()
-                                ?: error("Android could not decode a frame at ${timeMs}ms. Try a standard H.264 MP4.")
+                            val decoded = if (Build.VERSION.SDK_INT >= 28) {
+                                runCatching {
+                                    retriever.getScaledFrameAtTime(
+                                        timeUs, MediaMetadataRetriever.OPTION_CLOSEST,
+                                        SIZE, SIZE
+                                    )
+                                }.getOrNull() ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            } else {
+                                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                            } ?: error("Could not decode video frame at ${timeMs}ms.")
                             try { frames += centerCrop(decoded) } finally { decoded.recycle() }
                         }
                     } finally { retriever.release() }
                 }
                 else -> {
                     val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                        ?: error("Unsupported image. Import a GIF, PNG, JPG, WebP or MP4.")
+                        ?: error("Unsupported image. Import a GIF, PNG, JPG or WebP.")
                     try {
                         val first = centerCrop(bitmap)
                         frames += first
@@ -169,7 +191,7 @@ object AnimatedStickerEngine {
                     } finally { bitmap.recycle() }
                 }
             }
-            require(frames.size >= 2) { "The source did not contain enough frames to animate." }
+            require(frames.size >= 2) { "The source does not contain enough frames to animate." }
             return frames
         } catch (error: Throwable) {
             frames.forEach { if (!it.isRecycled) it.recycle() }
@@ -203,7 +225,6 @@ object AnimatedStickerEngine {
         return target
     }
 
-    /** Verify RIFF/WEBP + ANIM + at least two ANMF frames before saving. */
     private fun validateAnimatedWebp(file: File) {
         val length = file.length()
         require(length >= 40L) { "The encoder returned an empty or incomplete WebP." }
@@ -232,10 +253,9 @@ object AnimatedStickerEngine {
                 offset += 8L + size + (size and 1L)
             }
             require(animation && frameCount >= 2) {
-                "The encoder produced a still image, not an animated WebP. The sticker was not saved."
+                "Encoder output was a still image, not an animated WebP."
             }
         }
-        require(length <= MAX_BYTES) { "Animated WebP exceeds the 500 KB sticker limit." }
     }
 
     private fun isGif(file: File, mime: String): Boolean =
