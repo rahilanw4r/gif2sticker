@@ -54,7 +54,8 @@ object AnimatedStickerEngine {
             val attempts = listOf(
                 12 to 62f, 12 to 45f, 12 to 30f,
                 8 to 38f, 8 to 25f,
-                5 to 28f, 5 to 18f
+                5 to 28f, 5 to 18f,
+                2 to 22f
             ).distinct().filter { it.first <= frames.size }
 
             for ((budget, quality) in attempts) {
