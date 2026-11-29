@@ -95,6 +95,10 @@ class MainActivity : ComponentActivity() {
         val array = org.json.JSONArray()
         items.forEach { array.put(JSONObject().put("name", it.name).put("path", it.path)) }
         preferences.edit().putString("stickers", array.toString()).apply()
+        // Notify WhatsApp that the local sticker library has changed.
+        val base = Uri.parse("content://$packageName.stickercontentprovider")
+        contentResolver.notifyChange(base.buildUpon().appendPath("metadata").build(), null)
+        contentResolver.notifyChange(base.buildUpon().appendPath("stickers").appendPath("personal_library").build(), null)
     }
 
     private fun loadMedia(): List<MediaItem> = readItems("media_items").mapNotNull {
@@ -298,7 +302,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun convertToSticker(item: MediaItem): StickerItem = withContext(Dispatchers.IO) {
-        val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.currentTimeMillis()}.webp")
+        val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.nanoTime()}.webp")
         AnimatedStickerEngine.encode(this@MainActivity, File(item.path), item.mimeType, output)
         val sticker = StickerItem(item.name, output.absolutePath, output.length())
         withContext(Dispatchers.Main) { saveStickers(loadStickers().reversed() + sticker) }
