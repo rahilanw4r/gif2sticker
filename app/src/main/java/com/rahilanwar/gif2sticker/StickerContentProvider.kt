@@ -18,7 +18,6 @@ import java.io.FileNotFoundException
  */
 class StickerContentProvider : ContentProvider() {
     companion object {
-        const val AUTHORITY_SUFFIX = ".stickercontentprovider"
         private const val PACK_ID = "personal_library"
         private const val TRAY = "tray.png"
         private const val MAX_PACK_STICKERS = 30
