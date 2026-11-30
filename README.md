@@ -2,7 +2,7 @@
 
 A minimal, local-first Android app for converting GIFs, videos, images, and public X post media into WhatsApp-ready animated WebP stickers.
 
-## Current build (0.3.0)
+## Current build (0.5.1)
 
 - Import images, GIFs, and videos from Android's system picker.
 - Paste a public X post URL to resolve and download the first available media item through the FxTwitter API.
@@ -17,7 +17,7 @@ A minimal, local-first Android app for converting GIFs, videos, images, and publ
 
 - X downloads depend on the third-party FxTwitter API and publicly accessible post media. X or FxTwitter can change availability. The current downloader takes the first available media item.
 - Crop is currently a centered square crop. A manual crop/trim timeline editor is not yet included; the first 10 seconds are used automatically.
-- The current animation muxer does not preserve source alpha/transparency. Converted frames are opaque; background removal is not implemented.
+- The app preserves source transparency where the input decoder provides an alpha channel. It does not perform automatic background removal.
 - The WhatsApp pack integration exposes up to 30 animated stickers and requires at least 3, in line with WhatsApp's documented pack rules. The local library can contain more.
 - The current pack is animated-only. Static and animated stickers cannot be mixed in one WhatsApp pack.
 
@@ -50,8 +50,8 @@ Signed releases require repository Actions secrets: `ANDROID_KEYSTORE_BASE64`, `
 
 Media and stickers remain in app-private storage. For X downloads, the post ID is sent to FxTwitter and the media is downloaded from the returned media host. See [PRIVACY.md](PRIVACY.md).
 
-## Third-party code
+## Third-party components
 
-The animated WebP muxer is adapted from [b4rtaz/android-webp-encoder](https://github.com/b4rtaz/android-webp-encoder), MIT licensed. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+GIF decoding and animated WebP encoding are provided by the libraries listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Licensed under the [MIT License](LICENSE).
