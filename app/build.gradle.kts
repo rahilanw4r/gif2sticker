@@ -29,7 +29,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             if (!providers.gradleProperty("RELEASE_STORE_FILE").orNull.isNullOrBlank()) signingConfig = signingConfigs.getByName("release")
         }
     }
