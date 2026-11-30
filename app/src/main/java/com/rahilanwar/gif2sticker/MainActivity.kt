@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
             ?: error("Paste a valid public X post URL.")
 
         val payload = fetchXPostPayload(id)
-        val candidate = resolveXMedia(payload, id)
+        val candidate = resolveXMedia(payload)
             ?: error("No downloadable video, GIF or photo was found in this X post.")
 
         downloadMediaFile(id, candidate)
@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
         throw lastError ?: IllegalStateException("X lookup failed. The post may be private, deleted, or unavailable.")
     }
 
-    private fun resolveXMedia(payload: JSONObject, id: String): XCandidate? {
+    private fun resolveXMedia(payload: JSONObject): XCandidate? {
         val status = payload.optJSONObject("status") ?: payload.optJSONObject("tweet") ?: payload
         val media = status.optJSONObject("media")
 
@@ -324,7 +324,7 @@ class MainActivity : ComponentActivity() {
         return null
     }
 
-    private fun downloadMediaFile(id: String, candidate: XCandidate): MediaItem {
+    private suspend fun downloadMediaFile(id: String, candidate: XCandidate): MediaItem {
         val temp = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${System.currentTimeMillis()}.download")
         val connection = (URL(candidate.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
@@ -387,7 +387,7 @@ class MainActivity : ComponentActivity() {
             }
             val item = MediaItem(displayName, target.absolutePath, finalMime, target.length())
             withContext(Dispatchers.Main) { saveMedia(loadMedia().reversed() + item) }
-            item
+            return item
         } catch (error: Exception) {
             temp.delete()
             throw error
@@ -539,7 +539,7 @@ private fun Gif2StickerHome(
                             busy = true
                             message = "Finding media in the X post…"
                             runCatching { downloadX(xUrl) }
-                                .onSuccess { media.clear(); media.addAll(loadMedia()); message = "Downloaded ${it.name}. Convert it below." }
+                                .onSuccess { media.clear(); media.addAll(loadMedia()); xUrl = ""; message = "Downloaded ${it.name}. Convert it below." }
                                 .onFailure { message = it.message ?: "X download failed." }
                             busy = false
                         }
