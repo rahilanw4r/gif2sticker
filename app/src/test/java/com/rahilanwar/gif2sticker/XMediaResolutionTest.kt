@@ -38,27 +38,41 @@ class XMediaResolutionTest {
 
     @Test
     fun testTwitterGifFormatResolution() {
-        val jsonPayload = JSONObject().apply {
-            put("status", JSONObject().apply {
-                put("media", JSONObject().apply {
-                    put("videos", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("type", "gif")
-                            put("url", "https://video.twimg.com/tweet_video/test1234.mp4")
-                            put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/test1234.jpg")
-                        })
-                    })
-                })
-            })
-        }
+        val payload = JSONObject().put("tweet", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("url", "https://video.twimg.com/tweet_video/test1234.mp4?tag=12")
+                .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/test1234.jpg")))))
 
-        val status = jsonPayload.optJSONObject("status")
-        val videos = status?.optJSONObject("media")?.optJSONArray("videos")
-        assertNotNull(videos)
-        val entry = videos!!.optJSONObject(0)
-        assertNotNull(entry)
-        assertEquals("gif", entry.optString("type"))
-        assertTrue(entry.optString("url").endsWith(".mp4"))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.first().isGif)
+        assertTrue(resolved.first().url.startsWith("https://video.twimg.com/tweet_video/test1234.mp4"))
+    }
+
+    @Test
+    fun testXPostWithMultiplePhotosResolvesEveryImage() {
+        val photos = JSONArray()
+            .put(JSONObject().put("type", "photo").put("url", "https://pbs.twimg.com/media/one.jpg"))
+            .put(JSONObject().put("type", "photo").put("url", "https://pbs.twimg.com/media/two.jpg"))
+            .put(JSONObject().put("type", "photo").put("url", "https://pbs.twimg.com/media/three.jpg"))
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject().put("photos", photos)))
+
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(3, resolved.size)
+        assertTrue(resolved.all { !it.isGif && !it.isVideo })
+    }
+
+    @Test
+    fun testGifThumbnailCanBeConvertedToVideoUrlWhenDirectUrlMissing() {
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/abc_123.jpg")))))
+
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals("https://video.twimg.com/tweet_video/abc_123.mp4", resolved.single().url)
+        assertTrue(resolved.single().isGif)
     }
 
     @Test
