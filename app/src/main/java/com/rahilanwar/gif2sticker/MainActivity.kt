@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
                     Gif2StickerHome(
                         loadMedia = ::loadMedia,
                         loadStickers = ::loadStickers,
-                        importMedia = ::copyImportedMedia,
+                        importMedia = { uris -> copyImportedMedia(uris) },
                         downloadX = ::downloadXMedia,
                         convert = ::convertToSticker,
                         deleteMedia = ::deleteMedia,
@@ -113,6 +113,18 @@ class MainActivity : ComponentActivity() {
         if (file.isFile) StickerItem(it.optString("name"), path, file.length()) else null
     }.reversed()
 
+    private fun copyImportedMedia(uris: List<Uri>): List<MediaItem> {
+        val imported = ArrayList<MediaItem>()
+        val errors = ArrayList<String>()
+        uris.forEach { uri ->
+            runCatching { copyImportedMedia(uri) }
+                .onSuccess { imported += it }
+                .onFailure { errors += (it.message ?: "Import failed") }
+        }
+        if (imported.isEmpty() && errors.isNotEmpty()) error(errors.first())
+        return imported
+    }
+
     private fun copyImportedMedia(uri: Uri): MediaItem {
         val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Imported media"
@@ -129,7 +141,7 @@ class MainActivity : ComponentActivity() {
                 mime == "image/jpeg" -> "jpg"
                 else -> "bin"
             }
-        val target = File(File(filesDir, "media").apply { mkdirs() }, "source_${System.currentTimeMillis()}.$ext")
+        val target = File(File(filesDir, "media").apply { mkdirs() }, "source_${System.nanoTime()}.$ext")
         try {
             contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use(input::copyTo) }
                 ?: error("Could not read this file.")
@@ -152,22 +164,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private data class XCandidate(
-        val url: String,
-        val isGif: Boolean,
-        val isVideo: Boolean
-    )
-
-    private suspend fun downloadXMedia(postUrl: String): MediaItem = withContext(Dispatchers.IO) {
+    private suspend fun downloadXMedia(postUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
         val id = Regex("""(?:status|statuses)/(\d+)""", RegexOption.IGNORE_CASE)
             .find(postUrl.trim())?.groupValues?.get(1)
             ?: error("Paste a valid public X post URL.")
 
-        val payload = fetchXPostPayload(id)
-        val candidate = resolveXMedia(payload)
-            ?: error("No downloadable video, GIF or photo was found in this X post.")
+        val candidates = XMediaResolver.resolve(fetchXPostPayload(id))
+        if (candidates.isEmpty()) {
+            error("No downloadable GIF, video or photo was found. The post may be private, deleted, or unsupported.")
+        }
 
-        downloadMediaFile(id, candidate)
+        val downloaded = ArrayList<MediaItem>()
+        var lastError: Throwable? = null
+        candidates.forEachIndexed { index, candidate ->
+            runCatching { downloadMediaFile(id, candidate, index) }
+                .onSuccess { downloaded += it }
+                .onFailure { lastError = it }
+        }
+        if (downloaded.isEmpty()) {
+            throw IllegalStateException(lastError?.message ?: "Could not download media from this X post.", lastError)
+        }
+        downloaded
     }
 
     private fun fetchXPostPayload(id: String): JSONObject {
@@ -181,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 12_000
                     readTimeout = 18_000
-                    setRequestProperty("User-Agent", "Gif2Sticker-Android/0.5")
+                    setRequestProperty("User-Agent", "Gif2Sticker-Android/0.6")
                     setRequestProperty("Accept", "application/json")
                 }
                 val code = connection.responseCode
@@ -191,9 +208,9 @@ class MainActivity : ComponentActivity() {
                 if (code in 200..299 && body.isNotBlank()) {
                     val json = JSONObject(body)
                     val status = json.optJSONObject("status") ?: json.optJSONObject("tweet") ?: json
-                    if (status.has("media") || status.has("id")) {
-                        return json
-                    }
+                    if (status.has("media") || status.has("id") || status.has("tweet_id")) return json
+                } else if (code !in 200..299) {
+                    lastError = IllegalStateException("X media lookup returned HTTP $code.")
                 }
             } catch (error: Exception) {
                 lastError = error
@@ -202,129 +219,8 @@ class MainActivity : ComponentActivity() {
         throw lastError ?: IllegalStateException("X lookup failed. The post may be private, deleted, or unavailable.")
     }
 
-    private fun resolveXMedia(payload: JSONObject): XCandidate? {
-        val status = payload.optJSONObject("status") ?: payload.optJSONObject("tweet") ?: payload
-        val media = status.optJSONObject("media")
-
-        var gifCandidate: XCandidate? = null
-        var videoCandidate: XCandidate? = null
-        var photoCandidate: XCandidate? = null
-
-        // 1. Inspect 'videos' array
-        val videos = media?.optJSONArray("videos")
-        if (videos != null) {
-            for (i in 0 until videos.length()) {
-                val entry = videos.optJSONObject(i) ?: continue
-                val cand = parseMediaEntry(entry) ?: continue
-                if (cand.isGif && gifCandidate == null) gifCandidate = cand
-                else if (cand.isVideo && videoCandidate == null) videoCandidate = cand
-            }
-        }
-
-        // 2. Inspect 'all' array (many API versions place GIFs in media.all)
-        val all = media?.optJSONArray("all")
-        if (all != null) {
-            for (i in 0 until all.length()) {
-                val entry = all.optJSONObject(i) ?: continue
-                val cand = parseMediaEntry(entry) ?: continue
-                if (cand.isGif && gifCandidate == null) gifCandidate = cand
-                else if (cand.isVideo && videoCandidate == null) videoCandidate = cand
-                else if (!cand.isGif && !cand.isVideo && photoCandidate == null) photoCandidate = cand
-            }
-        }
-
-        // 3. Inspect 'photos' array (Twitter/FxTwitter sometimes marks GIFs under photos)
-        val photos = media?.optJSONArray("photos")
-        if (photos != null) {
-            for (i in 0 until photos.length()) {
-                val entry = photos.optJSONObject(i) ?: continue
-                val cand = parseMediaEntry(entry) ?: continue
-                if (cand.isGif && gifCandidate == null) gifCandidate = cand
-                else if (photoCandidate == null) photoCandidate = cand
-            }
-        }
-
-        // 4. Fallback search: Check if any media entry or string has a tweet_video thumbnail
-        if (gifCandidate == null) {
-            val rawPayload = payload.toString()
-            val thumbMatch = Regex("""tweet_video_thumb/([a-zA-Z0-9_-]+)\.(?:jpg|jpeg|png)""", RegexOption.IGNORE_CASE)
-                .find(rawPayload)?.groupValues?.get(1)
-            if (thumbMatch != null) {
-                gifCandidate = XCandidate(
-                    url = "https://video.twimg.com/tweet_video/$thumbMatch.mp4",
-                    isGif = true,
-                    isVideo = false
-                )
-            }
-        }
-
-        // Prioritize animated GIF > video > photo
-        return gifCandidate ?: videoCandidate ?: photoCandidate
-    }
-
-    private fun parseMediaEntry(entry: JSONObject): XCandidate? {
-        val type = entry.optString("type").lowercase()
-        val formats = entry.optJSONArray("formats")
-        val formatsList = (0 until (formats?.length() ?: 0)).mapNotNull { formats?.optJSONObject(it) }
-
-        // Find best H.264 MP4 candidate from formats
-        val mp4Candidates = formatsList.filter { candidate ->
-            val container = candidate.optString("container").lowercase()
-            val codec = candidate.optString("codec").lowercase()
-            val url = candidate.optString("url")
-            (container == "mp4" || url.contains(".mp4", true)) &&
-                codec in setOf("", "h264", "avc1") &&
-                url.startsWith("https://")
-        }
-        val bestMp4FromFormats = mp4Candidates.maxByOrNull { it.optInt("bitrate") }?.optString("url")
-            ?.takeIf { it.startsWith("https://") }
-
-        val directUrl = entry.optString("url")
-        val transcodeUrl = entry.optString("transcode_url")
-        val thumbnailUrl = entry.optString("thumbnail_url")
-
-        val isTwitterGif = type == "gif" ||
-            directUrl.contains("tweet_video") ||
-            thumbnailUrl.contains("tweet_video_thumb") ||
-            directUrl.contains("tweet_video_thumb")
-
-        if (isTwitterGif) {
-            // If it's a Twitter GIF, resolve the actual MP4 video loop
-            val thumbMatch = Regex("""tweet_video_thumb/([a-zA-Z0-9_-]+)\.(?:jpg|jpeg|png)""", RegexOption.IGNORE_CASE)
-                .find(if (thumbnailUrl.isNotBlank()) thumbnailUrl else directUrl)?.groupValues?.get(1)
-            val gifVideoUrl = when {
-                directUrl.contains("video.twimg.com/tweet_video/") && directUrl.startsWith("https://") -> directUrl
-                bestMp4FromFormats != null -> bestMp4FromFormats
-                thumbMatch != null -> "https://video.twimg.com/tweet_video/$thumbMatch.mp4"
-                transcodeUrl.startsWith("https://") && (transcodeUrl.endsWith(".mp4", true) || transcodeUrl.endsWith(".gif", true)) -> transcodeUrl
-                directUrl.startsWith("https://") && !directUrl.contains(".jpg", true) && !directUrl.contains(".png", true) -> directUrl
-                else -> null
-            }
-            if (gifVideoUrl != null) {
-                return XCandidate(url = gifVideoUrl, isGif = true, isVideo = false)
-            }
-        }
-
-        // Standard video candidate
-        if (type == "video" || directUrl.contains("/vid/") || directUrl.endsWith(".mp4", true)) {
-            val videoUrl = bestMp4FromFormats
-                ?: transcodeUrl.takeIf { it.startsWith("https://") && it.endsWith(".mp4", true) }
-                ?: directUrl.takeIf { it.startsWith("https://") && !it.contains(".m3u8", true) }
-            if (videoUrl != null) {
-                return XCandidate(url = videoUrl, isGif = false, isVideo = true)
-            }
-        }
-
-        // Photo candidate
-        if (directUrl.startsWith("https://") && !directUrl.contains(".m3u8", true)) {
-            return XCandidate(url = directUrl, isGif = false, isVideo = false)
-        }
-
-        return null
-    }
-
-    private suspend fun downloadMediaFile(id: String, candidate: XCandidate): MediaItem {
-        val temp = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${System.currentTimeMillis()}.download")
+    private suspend fun downloadMediaFile(id: String, candidate: XMediaCandidate, mediaIndex: Int): MediaItem {
+        val temp = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${mediaIndex}_${System.nanoTime()}.download")
         val connection = (URL(candidate.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
             readTimeout = 30_000
@@ -374,15 +270,15 @@ class MainActivity : ComponentActivity() {
                 "video/webm" -> "webm"
                 else -> "mp4"
             }
-            val target = File(temp.parentFile, "x_${id}_${System.currentTimeMillis()}.$actualExt")
+            val target = File(temp.parentFile, "x_${id}_${mediaIndex}_${System.nanoTime()}.$actualExt")
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
             }
             val displayName = when {
-                candidate.isGif -> "X GIF $id"
-                candidate.isVideo -> "X video $id"
-                else -> "X post $id"
+                candidate.isGif -> "X GIF $id ${mediaIndex + 1}"
+                candidate.isVideo -> "X video $id ${mediaIndex + 1}"
+                else -> "X photo $id ${mediaIndex + 1}"
             }
             val item = MediaItem(displayName, target.absolutePath, finalMime, target.length())
             withContext(Dispatchers.Main) { saveMedia(loadMedia().reversed() + item) }
@@ -469,8 +365,8 @@ class MainActivity : ComponentActivity() {
 private fun Gif2StickerHome(
     loadMedia: () -> List<MediaItem>,
     loadStickers: () -> List<StickerItem>,
-    importMedia: (Uri) -> MediaItem,
-    downloadX: suspend (String) -> MediaItem,
+    importMedia: (List<Uri>) -> List<MediaItem>,
+    downloadX: suspend (String) -> List<MediaItem>,
     convert: suspend (MediaItem) -> StickerItem,
     deleteMedia: (MediaItem) -> Unit,
     deleteSticker: (StickerItem) -> Unit,
@@ -487,10 +383,13 @@ private fun Gif2StickerHome(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching { importMedia(uri) }
-            .onSuccess { media.clear(); media.addAll(loadMedia()); message = "Imported ${it.name}" }
-            .onFailure { message = it.message ?: "Import failed." }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            val imported = importMedia(uris)
+            media.clear()
+            media.addAll(loadMedia())
+            message = "Imported ${imported.size} file(s). Select Convert all to create stickers."
+        }
     }
 
     Scaffold(
@@ -538,7 +437,12 @@ private fun Gif2StickerHome(
                             busy = true
                             message = "Finding media in the X post…"
                             runCatching { downloadX(xUrl) }
-                                .onSuccess { media.clear(); media.addAll(loadMedia()); xUrl = ""; message = "Downloaded ${it.name}. Convert it below." }
+                                .onSuccess { downloaded ->
+                                    media.clear()
+                                    media.addAll(loadMedia())
+                                    xUrl = ""
+                                    message = "Downloaded ${downloaded.size} media item(s). Convert them below."
+                                }
                                 .onFailure { message = it.message ?: "X download failed." }
                             busy = false
                         }
@@ -548,7 +452,30 @@ private fun Gif2StickerHome(
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Your media", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }) { Icon(Icons.Default.Add, null); Text("Import") }
+                    TextButton(onClick = { picker.launch(arrayOf("image/*", "video/*")) }) { Icon(Icons.Default.Add, null); Text("Import multiple") }
+                }
+                if (media.size > 1) {
+                    Button(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                var completed = 0
+                                var failed = 0
+                                media.toList().forEach { item ->
+                                    message = "Creating stickers… ${completed + failed + 1}/${media.size}"
+                                    runCatching { convert(item) }
+                                        .onSuccess { completed++ }
+                                        .onFailure { failed++ }
+                                }
+                                stickers.clear()
+                                stickers.addAll(loadStickers())
+                                message = if (failed == 0) "Created $completed stickers." else "Created $completed stickers; $failed failed."
+                                busy = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Convert all (${media.size})") }
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(media, key = { it.path }) { item ->
