@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -612,7 +611,7 @@ private fun Gif2StickerHome(
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                         Text("${formatBytes(item.size)} • Animated WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    IconButton(onClick = { previewSticker = item }) { Icon(Icons.Default.Visibility, "Preview animated sticker") }
+                                    TextButton(onClick = { previewSticker = item }) { Text("Preview") }
                                     IconButton(onClick = { shareSticker(item) }) { Icon(Icons.Default.Share, "Export WebP file") }
                                     IconButton(onClick = { deleteSticker(item); stickers.remove(item) }) { Icon(Icons.Default.Delete, "Delete sticker") }
                                 }
