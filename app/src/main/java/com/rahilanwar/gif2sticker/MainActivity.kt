@@ -49,7 +49,7 @@ private const val MAX_DOWNLOAD_BYTES = 100L * 1024L * 1024L
 private const val REQUEST_ADD_STICKER_PACK = 4102
 
 data class MediaItem(val name: String, val path: String, val mimeType: String, val size: Long)
-data class StickerItem(val name: String, val path: String, val size: Long)
+data class StickerItem(val name: String, val path: String, val size: Long, val animated: Boolean = true)
 
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("gif2sticker_library", MODE_PRIVATE) }
@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
 
     private fun saveStickers(items: List<StickerItem>) {
         val array = org.json.JSONArray()
-        items.forEach { array.put(JSONObject().put("name", it.name).put("path", it.path)) }
+        items.forEach { array.put(JSONObject().put("name", it.name).put("path", it.path).put("animated", it.animated)) }
         preferences.edit().putString("stickers", array.toString()).apply()
         // Notify WhatsApp that the local sticker library has changed.
         val base = Uri.parse("content://$packageName.stickercontentprovider")
@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
     private fun loadStickers(): List<StickerItem> = readItems("stickers").mapNotNull {
         val path = it.optString("path")
         val file = File(path)
-        if (file.isFile) StickerItem(it.optString("name"), path, file.length()) else null
+        if (file.isFile) StickerItem(it.optString("name"), path, file.length(), it.optBoolean("animated", true)) else null
     }.reversed()
 
     private fun copyImportedMedia(uris: List<Uri>): List<MediaItem> {
@@ -293,8 +293,9 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun convertToSticker(item: MediaItem): StickerItem = withContext(Dispatchers.IO) {
         val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.nanoTime()}.webp")
-        AnimatedStickerEngine.encode(this@MainActivity, File(item.path), item.mimeType, output)
-        val sticker = StickerItem(item.name, output.absolutePath, output.length())
+        val animated = item.mimeType.equals("image/gif", true) || item.mimeType.startsWith("video/", true) || File(item.path).extension.lowercase() in setOf("gif", "mp4", "webm", "m4v", "3gp", "mov")
+        if (animated) AnimatedStickerEngine.encode(this@MainActivity, File(item.path), item.mimeType, output) else AnimatedStickerEngine.encodeStatic(File(item.path), output)
+        val sticker = StickerItem(item.name, output.absolutePath, output.length(), animated)
         withContext(Dispatchers.Main) { saveStickers(loadStickers().reversed() + sticker) }
         sticker
     }
