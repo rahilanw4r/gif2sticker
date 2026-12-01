@@ -31,6 +31,10 @@ object XMediaResolver {
         addArray(fxMedia?.optJSONArray("all"), ::add)
         addArray(fxMedia?.optJSONArray("photos"), ::add)
 
+        // X API v2 returns media in includes.media, linked from attachments.media_keys.
+        val includes = payload.optJSONObject("includes")
+        addArray(includes?.optJSONArray("media"), ::add)
+
         // X/Twitter legacy API and syndication shapes.
         val legacyContainers = listOfNotNull(
             status.optJSONObject("extended_entities"),
@@ -74,6 +78,7 @@ object XMediaResolver {
         val transcode = entry.optString("transcode_url")
         val thumbnail = entry.optString("thumbnail_url")
             .ifBlank { entry.optString("media_url_https") }
+            .ifBlank { entry.optString("preview_image_url") }
         val gif = type in setOf("gif", "animated_gif") ||
             direct.contains("/tweet_video/") ||
             thumbnail.contains("tweet_video_thumb")
@@ -98,7 +103,7 @@ object XMediaResolver {
         // Legacy X: video_info.variants[].{content_type, bitrate, url}
         val videoInfo = entry.optJSONObject("video_info")
             ?: entry.optJSONObject("videoInfo")
-        val variants = videoInfo?.optJSONArray("variants")
+        val variants = videoInfo?.optJSONArray("variants") ?: entry.optJSONArray("variants")
         val legacyMp4 = (0 until (variants?.length() ?: 0))
             .mapNotNull { variants?.optJSONObject(it) }
             .filter { variant ->
