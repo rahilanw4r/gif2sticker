@@ -259,7 +259,7 @@ class MainActivity : ComponentActivity() {
             }
             val expected = connection.contentLengthLong
             if (expected > MAX_DOWNLOAD_BYTES) error("Media exceeds the 100 MB download limit.")
-            if (expected in 1..128) error("The media server returned only $expected bytes; this is not a valid media file.")
+            if (expected in 1L..128L) error("The media server returned only $expected bytes; this is not a valid media file.")
             connection.inputStream.use { input ->
                 temp.outputStream().use { output ->
                     val buffer = ByteArray(32 * 1024)
