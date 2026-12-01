@@ -51,6 +51,30 @@ class XMediaResolutionTest {
     }
 
     @Test
+    fun testGifPrefersH264Mp4OverDefaultCodecUrl() {
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("url", "https://video.twimg.com/tweet_video/default_av1.mp4")
+                .put("formats", JSONArray()
+                    .put(JSONObject()
+                        .put("container", "mp4")
+                        .put("codec", "av1")
+                        .put("bitrate", 2_000_000)
+                        .put("url", "https://video.twimg.com/tweet_video/av1.mp4"))
+                    .put(JSONObject()
+                        .put("container", "mp4")
+                        .put("codec", "h264")
+                        .put("bitrate", 900_000)
+                        .put("url", "https://video.twimg.com/tweet_video/h264.mp4")))))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertTrue(resolved.single().isVideo)
+        assertEquals("https://video.twimg.com/tweet_video/h264.mp4", resolved.single().url)
+    }
+
+    @Test
     fun testXPostWithMultiplePhotosResolvesEveryImage() {
         val photos = JSONArray()
             .put(JSONObject().put("type", "photo").put("url", "https://pbs.twimg.com/media/one.jpg"))
