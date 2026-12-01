@@ -98,7 +98,8 @@ class MainActivity : ComponentActivity() {
         // Notify WhatsApp that the local sticker library has changed.
         val base = Uri.parse("content://$packageName.stickercontentprovider")
         contentResolver.notifyChange(base.buildUpon().appendPath("metadata").build(), null)
-        contentResolver.notifyChange(base.buildUpon().appendPath("stickers").appendPath("personal_library").build(), null)
+        contentResolver.notifyChange(base.buildUpon().appendPath("stickers").appendPath("animated_library").build(), null)
+        contentResolver.notifyChange(base.buildUpon().appendPath("stickers").appendPath("static_library").build(), null)
     }
 
     private fun loadMedia(): List<MediaItem> = readItems("media_items").mapNotNull {
@@ -300,16 +301,18 @@ class MainActivity : ComponentActivity() {
         sticker
     }
 
-    private fun addToWhatsApp() {
-        val stickerCount = loadStickers().size
+    private fun addToWhatsApp(animated: Boolean) {
+        val packId = if (animated) "animated_library" else "static_library"
+        val packName = if (animated) "My Animated Stickers" else "My Photo Stickers"
+        val stickerCount = loadStickers().count { it.animated == animated }
         if (stickerCount < 3) {
-            Toast.makeText(this, "Create at least 3 animated stickers first.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Create at least 3 stickers for this pack first.", Toast.LENGTH_LONG).show()
             return
         }
         val base = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
-            putExtra("sticker_pack_id", "personal_library")
+            putExtra("sticker_pack_id", packId)
             putExtra("sticker_pack_authority", "$packageName.stickercontentprovider")
-            putExtra("sticker_pack_name", "My Stickers")
+            putExtra("sticker_pack_name", packName)
         }
         val targets = listOf("com.whatsapp", "com.whatsapp.w4b")
         for (target in targets) {
@@ -372,7 +375,7 @@ private fun Gif2StickerHome(
     deleteMedia: (MediaItem) -> Unit,
     deleteSticker: (StickerItem) -> Unit,
     shareSticker: (StickerItem) -> Unit,
-    addToWhatsApp: () -> Unit
+    addToWhatsApp: (Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(0) }
     val media = remember { mutableStateListOf<MediaItem>() }
@@ -417,7 +420,7 @@ private fun Gif2StickerHome(
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (tab == 0) {
                 Text("Create a sticker", style = MaterialTheme.typography.headlineSmall)
-                Text("Turn a post or media file into an animated WhatsApp sticker.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Turn X posts, GIFs, videos and photos into WhatsApp stickers.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Download from X", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(
                     value = xUrl, onValueChange = { xUrl = it }, modifier = Modifier.fillMaxWidth(),
@@ -491,7 +494,7 @@ private fun Gif2StickerHome(
                                         busy = true
                                         message = "Encoding animated WebP…"
                                         runCatching { convert(item) }
-                                            .onSuccess { stickers.clear(); stickers.addAll(loadStickers()); message = "Animated sticker saved to your library." }
+                                            .onSuccess { stickers.clear(); stickers.addAll(loadStickers()); message = if (it.animated) "Animated sticker saved to your library." else "Photo sticker saved to your library." }
                                             .onFailure { message = it.message ?: "Conversion failed." }
                                         busy = false
                                     }
@@ -505,8 +508,13 @@ private fun Gif2StickerHome(
                 Text("My stickers", style = MaterialTheme.typography.titleLarge)
                 Text("${stickers.size} saved on this device", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("WhatsApp imports stickers through a pack. Add at least 3 stickers, then use the button below. Export shares the WebP file separately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = addToWhatsApp, enabled = stickers.size >= 3, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (stickers.size >= 3) "Add pack to WhatsApp" else "Create 3 stickers to enable WhatsApp")
+                val animatedCount = stickers.count { it.animated }
+                val staticCount = stickers.count { !it.animated }
+                Button(onClick = { addToWhatsApp(true) }, enabled = animatedCount >= 3, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add animated pack ($animatedCount/3)")
+                }
+                OutlinedButton(onClick = { addToWhatsApp(false) }, enabled = staticCount >= 3, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add photo pack ($staticCount/3)")
                 }
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -537,7 +545,7 @@ private fun Gif2StickerHome(
                                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                        Text("${formatBytes(item.size)} • Animated WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${formatBytes(item.size)} • ${if (item.animated) "Animated" else "Static"} WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     TextButton(onClick = { previewSticker = item }) { Text("Preview") }
                                     IconButton(onClick = { shareSticker(item) }) { Icon(Icons.Default.Share, "Export WebP file") }
