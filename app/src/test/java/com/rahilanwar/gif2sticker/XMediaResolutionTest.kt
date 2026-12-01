@@ -37,6 +37,41 @@ class XMediaResolutionTest {
     }
 
     @Test
+    fun testLegacyXAnimatedGifVideoInfoVariants() {
+        val payload = JSONObject().put("tweet", JSONObject()
+            .put("extended_entities", JSONObject().put("media", JSONArray().put(JSONObject()
+                .put("type", "animated_gif")
+                .put("media_url_https", "https://pbs.twimg.com/tweet_video_thumb/legacy123.jpg")
+                .put("video_info", JSONObject().put("variants", JSONArray().put(JSONObject()
+                    .put("content_type", "video/mp4")
+                    .put("bitrate", 0)
+                    .put("url", "https://video.twimg.com/tweet_video/legacy123.mp4"))))))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertTrue(resolved.single().isVideo)
+        assertEquals("https://video.twimg.com/tweet_video/legacy123.mp4", resolved.single().url)
+    }
+
+    @Test
+    fun testFxTwitterGifUsesH264FormatEvenWhenCodecHasProfileSuffix() {
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("url", "https://pbs.twimg.com/tweet_video_thumb/fx123.jpg")
+                .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/fx123.jpg")
+                .put("formats", JSONArray().put(JSONObject()
+                    .put("container", "mp4")
+                    .put("codec", "avc1.64001f")
+                    .put("bitrate", 0)
+                    .put("url", "https://video.twimg.com/tweet_video/fx123.mp4")))))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertEquals("https://video.twimg.com/tweet_video/fx123.mp4", resolved.single().url)
+    }
+
+    @Test
     fun testTwitterGifFormatResolution() {
         val payload = JSONObject().put("tweet", JSONObject().put("media", JSONObject()
             .put("videos", JSONArray().put(JSONObject()
