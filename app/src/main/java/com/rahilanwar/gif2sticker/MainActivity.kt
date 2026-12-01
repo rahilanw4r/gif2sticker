@@ -203,15 +203,30 @@ class MainActivity : ComponentActivity() {
                     setRequestProperty("Accept", "application/json")
                 }
                 val code = connection.responseCode
+                val contentType = connection.contentType?.substringBefore(';')?.lowercase().orEmpty()
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 connection.disconnect()
                 if (code in 200..299 && body.isNotBlank()) {
+                    if (!contentType.contains("json") && !body.trimStart().startsWith("{")) {
+                        lastError = IllegalStateException("X lookup returned a non-JSON response (HTTP $code, $contentType).")
+                        continue
+                    }
                     val json = JSONObject(body)
+                    // FxTwitter can return an API error inside an HTTP 200 envelope.
+                    val apiCode = json.optInt("code", code)
+                    if (apiCode !in 200..299) {
+                        lastError = IllegalStateException("FxTwitter API returned code $apiCode: ${json.optString("message", "post unavailable")}.")
+                        continue
+                    }
                     val status = json.optJSONObject("status") ?: json.optJSONObject("tweet") ?: json
-                    if (status.has("media") || status.has("id") || status.has("tweet_id")) return json
-                } else if (code !in 200..299) {
-                    lastError = IllegalStateException("X media lookup returned HTTP $code.")
+                    val hasMedia = status.optJSONObject("media") != null ||
+                        status.optJSONObject("extended_entities")?.optJSONArray("media") != null ||
+                        status.optJSONArray("media") != null
+                    if (hasMedia) return json
+                    lastError = IllegalStateException("X post was found, but its response contains no supported media.")
+                } else {
+                    lastError = IllegalStateException("X media lookup returned HTTP $code (${contentType.ifBlank { "unknown content type" }}).")
                 }
             } catch (error: Exception) {
                 lastError = error
@@ -223,10 +238,13 @@ class MainActivity : ComponentActivity() {
     private suspend fun downloadMediaFile(id: String, candidate: XMediaCandidate, mediaIndex: Int): MediaItem {
         val temp = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${mediaIndex}_${System.nanoTime()}.download")
         val connection = (URL(candidate.url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000
-            readTimeout = 30_000
+            connectTimeout = 15_000
+            readTimeout = 45_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Mozilla/5.0 Gif2Sticker/0.5")
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+            setRequestProperty("Accept", "video/mp4,video/*;q=0.9,image/*;q=0.7,*/*;q=0.5")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Referer", "https://x.com/")
         }
         try {
             val code = connection.responseCode
@@ -235,11 +253,13 @@ class MainActivity : ComponentActivity() {
             if (contentType.contains("mpegurl") || candidate.url.substringBefore('?').endsWith(".m3u8", true)) {
                 error("This post only returned an HLS stream. A direct MP4 or GIF file is required.")
             }
-            if (contentType.contains("html")) {
-                error("The server returned a web page instead of media. The media may be unavailable.")
+            if (contentType.contains("html") || contentType.contains("json") ||
+                contentType.startsWith("text/") || contentType.contains("xml")) {
+                error("The media server returned $contentType instead of a video/image. The X media URL may have expired or been blocked.")
             }
             val expected = connection.contentLengthLong
             if (expected > MAX_DOWNLOAD_BYTES) error("Media exceeds the 100 MB download limit.")
+            if (expected in 1..128) error("The media server returned only $expected bytes; this is not a valid media file.")
             connection.inputStream.use { input ->
                 temp.outputStream().use { output ->
                     val buffer = ByteArray(32 * 1024)
@@ -253,15 +273,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            require(temp.length() > 128L) { "The media download was empty or incomplete." }
+            require(temp.length() > 512L) {
+                "The media server returned only ${temp.length()} bytes. It may have returned an error response instead of the GIF."
+            }
+            if (expected > 0L && temp.length() != expected) {
+                error("Incomplete media download: received ${temp.length()} of $expected bytes.")
+            }
             val detected = detectMediaMime(temp)
             val finalMime = when {
                 detected != null -> detected
-                candidate.isGif -> "video/mp4"
-                contentType == "image/gif" -> "image/gif"
-                contentType.startsWith("video/") -> contentType
-                contentType.startsWith("image/") -> contentType
-                else -> "video/mp4"
+                candidate.isGif || candidate.isVideo ->
+                    error("Downloaded X media is not a valid MP4/WebM file (HTTP $code, $contentType, ${temp.length()} bytes).")
+                contentType.startsWith("image/") ->
+                    error("Downloaded image has an unsupported or invalid file signature ($contentType).")
+                else -> error("Downloaded response is not a recognized image or video ($contentType).")
+            }
+            if ((candidate.isGif || candidate.isVideo) && finalMime !in setOf("video/mp4", "video/webm")) {
+                error("X returned ${finalMime}, but this post requires a playable MP4/WebM video.")
             }
             val actualExt = when (finalMime) {
                 "image/gif" -> "gif"
