@@ -10,45 +10,62 @@ data class XMediaCandidate(
 )
 
 /**
- * Resolves downloadable items exposed by FxTwitter. X GIFs are silent MP4 loops.
+ * X GIFs are MP4 loops, not image/gif files. X has multiple payload shapes:
+ * FxTwitter (status.media.videos/formats) and legacy X (extended_entities.media/video_info.variants).
+ * Resolve both; never mistake a poster thumbnail or HLS playlist for a downloadable video.
  */
 object XMediaResolver {
     fun resolve(payload: JSONObject): List<XMediaCandidate> {
         val status = payload.optJSONObject("status")
             ?: payload.optJSONObject("tweet")
             ?: payload
-        val media = status.optJSONObject("media")
         val results = LinkedHashMap<String, XMediaCandidate>()
 
-        fun addArray(array: JSONArray?) {
-            if (array == null) return
-            for (index in 0 until array.length()) {
-                val entry = array.optJSONObject(index) ?: continue
-                parse(entry)?.let { candidate ->
-                    results.putIfAbsent(candidate.url.substringBefore('#'), candidate)
-                }
-            }
+        fun add(candidate: XMediaCandidate?) {
+            if (candidate != null) results.putIfAbsent(candidate.url.substringBefore('#'), candidate)
         }
 
-        addArray(media?.optJSONArray("videos"))
-        addArray(media?.optJSONArray("all"))
-        addArray(media?.optJSONArray("photos"))
+        // FxTwitter v2 media object.
+        val fxMedia = status.optJSONObject("media")
+        addArray(fxMedia?.optJSONArray("videos"), ::add)
+        addArray(fxMedia?.optJSONArray("all"), ::add)
+        addArray(fxMedia?.optJSONArray("photos"), ::add)
 
-        // Some API variants expose the GIF thumbnail but omit the videos array.
+        // X/Twitter legacy API and syndication shapes.
+        val legacyContainers = listOfNotNull(
+            status.optJSONObject("extended_entities"),
+            status.optJSONObject("extendedEntities"),
+            payload.optJSONObject("extended_entities"),
+            payload.optJSONObject("extendedEntities")
+        )
+        legacyContainers.forEach { container ->
+            addArray(container.optJSONArray("media"), ::add)
+        }
+        // Some API wrappers flatten extended_entities.media to media[].
+        addArray(status.optJSONArray("media"), ::add)
+
+        // Fallback: recover the conventional GIF MP4 URL from its poster ID.
         if (results.isEmpty()) {
             val raw = payload.toString()
-            val gifVideo = Regex(
-                """https://video\.twimg\.com/tweet_video/[A-Za-z0-9_-]+\.mp4(?:\?[^\s"\\]*)?""",
+            val direct = Regex(
+                """https://video(?:-s)?\.twimg\.com/[A-Za-z0-9_./-]+\.mp4(?:\?[^\s"\\]*)?""",
                 RegexOption.IGNORE_CASE
             ).find(raw)?.value
             val thumbId = Regex(
                 """tweet_video_thumb/([A-Za-z0-9_-]+)\.(?:jpg|jpeg|png)""",
                 RegexOption.IGNORE_CASE
             ).find(raw)?.groupValues?.get(1)
-            val url = gifVideo ?: thumbId?.let { "https://video.twimg.com/tweet_video/$it.mp4" }
-            if (url != null) results[url] = XMediaCandidate(url, isGif = true, isVideo = true)
+            val url = direct ?: thumbId?.let { "https://video.twimg.com/tweet_video/$it.mp4" }
+            if (url != null) add(XMediaCandidate(url, isGif = true, isVideo = true))
         }
         return results.values.take(10)
+    }
+
+    private fun addArray(array: JSONArray?, add: (XMediaCandidate?) -> Unit) {
+        if (array == null) return
+        for (index in 0 until array.length()) {
+            add(parse(array.optJSONObject(index) ?: continue))
+        }
     }
 
     private fun parse(entry: JSONObject): XMediaCandidate? {
@@ -56,54 +73,65 @@ object XMediaResolver {
         val direct = entry.optString("url")
         val transcode = entry.optString("transcode_url")
         val thumbnail = entry.optString("thumbnail_url")
-        val formats = entry.optJSONArray("formats")
+            .ifBlank { entry.optString("media_url_https") }
+        val gif = type in setOf("gif", "animated_gif") ||
+            direct.contains("/tweet_video/") ||
+            thumbnail.contains("tweet_video_thumb")
 
-        // Android's platform decoder reliably supports H.264/AVC MP4. Do not
-        // blindly use FxTwitter's default URL: it can point at a newer codec
-        // (HEVC/AV1/VP9) even when an H.264 MP4 variant is also available.
-        val compatibleMp4 = (0 until (formats?.length() ?: 0))
+        // FxTwitter v2: formats[].{container, codec, bitrate, url}
+        val formats = entry.optJSONArray("formats")
+        val fxMp4 = (0 until (formats?.length() ?: 0))
             .mapNotNull { formats?.optJSONObject(it) }
             .filter { format ->
                 val url = format.optString("url")
                 val container = format.optString("container").lowercase()
                 val codec = format.optString("codec").lowercase()
-                val mp4Container = container == "mp4" ||
-                    (container.isBlank() && isMp4Url(url))
-                val supportedCodec = codec.isBlank() || codec in setOf("h264", "avc1")
-                isHttpMediaUrl(url) && mp4Container && supportedCodec && !url.contains(".m3u8", true)
+                val isMp4 = container == "mp4" || isMp4Url(url)
+                val isAndroidFriendly = codec.isBlank() || codec.contains("h264") ||
+                    codec.contains("avc1") || codec == "avc"
+                isHttpMediaUrl(url) && isMp4 && isAndroidFriendly && !url.contains(".m3u8", true)
             }
             .maxByOrNull { it.optInt("bitrate") }
             ?.optString("url")
             .orEmpty()
 
-        val gif = type == "gif" ||
-            direct.contains("/tweet_video/") ||
-            thumbnail.contains("tweet_video_thumb")
+        // Legacy X: video_info.variants[].{content_type, bitrate, url}
+        val videoInfo = entry.optJSONObject("video_info")
+            ?: entry.optJSONObject("videoInfo")
+        val variants = videoInfo?.optJSONArray("variants")
+        val legacyMp4 = (0 until (variants?.length() ?: 0))
+            .mapNotNull { variants?.optJSONObject(it) }
+            .filter { variant ->
+                variant.optString("content_type").equals("video/mp4", true) &&
+                    isHttpMediaUrl(variant.optString("url")) &&
+                    !variant.optString("url").contains(".m3u8", true)
+            }
+            .maxByOrNull { it.optInt("bitrate", it.optInt("bit_rate")) }
+            ?.optString("url")
+            .orEmpty()
 
         if (gif) {
             val thumbId = Regex(
                 """tweet_video_thumb/([A-Za-z0-9_-]+)\.(?:jpg|jpeg|png)""",
                 RegexOption.IGNORE_CASE
             ).find(thumbnail.ifBlank { direct })?.groupValues?.get(1)
-
-            // Prefer an explicitly identified H.264 MP4 variant over the
-            // default URL. Only reconstruct the legacy tweet_video URL last.
             val url = when {
-                isHttpMediaUrl(compatibleMp4) -> compatibleMp4
+                isHttpMediaUrl(legacyMp4) -> legacyMp4
+                isHttpMediaUrl(fxMp4) -> fxMp4
                 isHttpMediaUrl(direct) && isMp4Url(direct) -> direct
                 isHttpMediaUrl(transcode) && isMp4Url(transcode) -> transcode
                 thumbId != null -> "https://video.twimg.com/tweet_video/$thumbId.mp4"
-                isHttpMediaUrl(direct) && isMp4Url(direct) -> direct
                 else -> null
             }
             return url?.let { XMediaCandidate(it, isGif = true, isVideo = true) }
         }
 
         val video = type == "video" || direct.contains("/vid/") ||
-            isMp4Url(direct) || isMp4Url(transcode)
+            isMp4Url(direct) || isMp4Url(transcode) || legacyMp4.isNotBlank() || fxMp4.isNotBlank()
         if (video) {
             val url = when {
-                isHttpMediaUrl(compatibleMp4) -> compatibleMp4
+                isHttpMediaUrl(legacyMp4) -> legacyMp4
+                isHttpMediaUrl(fxMp4) -> fxMp4
                 isHttpMediaUrl(transcode) && !transcode.contains(".m3u8", true) -> transcode
                 isHttpMediaUrl(direct) && !direct.contains(".m3u8", true) -> direct
                 else -> null
@@ -115,6 +143,10 @@ object XMediaResolver {
             ?.let { XMediaCandidate(it, isGif = false, isVideo = false) }
     }
 
-    private fun isHttpMediaUrl(url: String) = url.startsWith("https://", true)
+    private fun isHttpMediaUrl(url: String) =
+        url.startsWith("https://video.twimg.com/", true) ||
+            url.startsWith("https://video-s.twimg.com/", true) ||
+            url.startsWith("https://pbs.twimg.com/", true)
+
     private fun isMp4Url(url: String) = url.substringBefore('?').endsWith(".mp4", true)
 }
