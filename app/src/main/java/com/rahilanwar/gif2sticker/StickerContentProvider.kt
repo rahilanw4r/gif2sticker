@@ -102,8 +102,8 @@ class StickerContentProvider : ContentProvider() {
             }
             else -> throw IllegalArgumentException("Unknown URI: $uri")
         }
-        result.setNotificationUri(ctx.contentResolver, uri)
-        return result
+        cursor.setNotificationUri(ctx.contentResolver, uri)
+        return cursor
     }
 
     override fun getType(uri: Uri): String = when (uri.pathSegments.firstOrNull()) {
