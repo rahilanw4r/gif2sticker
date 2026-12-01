@@ -34,6 +34,26 @@ object AnimatedStickerEngine {
 
     private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
+    fun encodeStatic(source: File, output: File): File {
+        require(source.isFile && source.length() > 0L) { "Source image is missing or empty." }
+        output.parentFile?.mkdirs()
+        val decoded = BitmapFactory.decodeFile(source.absolutePath)
+            ?: error("This image could not be decoded. Try a JPG, PNG or static WebP.")
+        val normalized = try { normalize(decoded) } finally { decoded.recycle() }
+        try {
+            val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+            for (quality in listOf(92, 82, 72, 60, 48, 36)) {
+                output.delete()
+                output.outputStream().use { stream ->
+                    check(normalized.compress(format, quality, stream)) { "Image encoding failed." }
+                }
+                if (output.length() in 1..MAX_BYTES) return output
+            }
+        } finally { normalized.recycle() }
+        output.delete()
+        error("This image cannot fit WhatsApp's 500 KB sticker limit. Resize or crop it and retry.")
+    }
+
     fun encode(context: Context, source: File, mime: String, output: File): File {
         require(source.isFile && source.length() > 0L) { "Source media is missing or empty." }
         output.parentFile?.mkdirs()
