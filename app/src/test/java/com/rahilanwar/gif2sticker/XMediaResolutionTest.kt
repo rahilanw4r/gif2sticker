@@ -72,6 +72,26 @@ class XMediaResolutionTest {
     }
 
     @Test
+    fun testXApiV2IncludedAnimatedGifVariants() {
+        val payload = JSONObject()
+            .put("data", JSONObject().put("attachments", JSONObject()
+                .put("media_keys", JSONArray().put("16_123"))))
+            .put("includes", JSONObject().put("media", JSONArray().put(JSONObject()
+                .put("media_key", "16_123")
+                .put("type", "animated_gif")
+                .put("preview_image_url", "https://pbs.twimg.com/tweet_video_thumb/v2gif.jpg")
+                .put("variants", JSONArray().put(JSONObject()
+                    .put("content_type", "video/mp4")
+                    .put("bit_rate", 0)
+                    .put("url", "https://video.twimg.com/tweet_video/v2gif.mp4")))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertTrue(resolved.single().isVideo)
+        assertEquals("https://video.twimg.com/tweet_video/v2gif.mp4", resolved.single().url)
+    }
+
+    @Test
     fun testTwitterGifFormatResolution() {
         val payload = JSONObject().put("tweet", JSONObject().put("media", JSONObject()
             .put("videos", JSONArray().put(JSONObject()
