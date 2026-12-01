@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Movie
 import android.graphics.Rect
 import android.media.MediaMetadataRetriever
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import pl.droidsonroids.gif.GifDrawable
@@ -145,28 +147,71 @@ object AnimatedStickerEngine {
     }
 
     private fun videoDuration(file: File): Int {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(file.absolutePath)
-            val extracted = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            if (extracted > 0L) {
-                extracted.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            } else {
-                // If METADATA_KEY_DURATION is unpopulated (common in short Twitter GIF MP4s),
-                // verify that the first frame decodes and fallback to 2,000 ms.
-                val testFrame = retriever.getFrameAtTime(0L)
-                if (testFrame != null) {
-                    testFrame.recycle()
-                    2_000
-                } else {
-                    throw IllegalArgumentException("The downloaded video has no readable video track. Try downloading the post again.")
-                }
+        val failures = mutableListOf<Throwable>()
+
+        // First try the platform retriever's container metadata.
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                if (duration > 0L) return duration.coerceAtMost(MAX_DURATION_MS.toLong()).toInt()
+            } finally {
+                retriever.release()
             }
-        } catch (error: Exception) {
-            throw IllegalArgumentException("The downloaded video is invalid or uses an unsupported codec.", error)
-        } finally {
-            retriever.release()
-        }
+        }.onFailure { failures += it }
+
+        // X GIF MP4s sometimes omit duration metadata. Read the video track directly.
+        runCatching {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    if (format.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) {
+                        val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
+                            format.getLong(MediaFormat.KEY_DURATION) else 0L
+                        if (durationUs > 0L) {
+                            return (durationUs / 1_000L).coerceIn(MIN_DURATION_MS.toLong(), MAX_DURATION_MS.toLong()).toInt()
+                        }
+                        extractor.selectTrack(index)
+                        var lastSampleUs = 0L
+                        while (extractor.sampleTime >= 0L) {
+                            lastSampleUs = extractor.sampleTime
+                            if (!extractor.advance()) break
+                        }
+                        if (lastSampleUs > 0L) {
+                            return (lastSampleUs / 1_000L).coerceIn(MIN_DURATION_MS.toLong(), MAX_DURATION_MS.toLong()).toInt()
+                        }
+                    }
+                }
+            } finally {
+                extractor.release()
+            }
+        }.onFailure { failures += it }
+
+        // Last-resort proof of playability, even when duration is absent.
+        runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: throw IllegalArgumentException("No decodable video frame.")
+                frame.recycle()
+                return 2_000
+            } finally {
+                retriever.release()
+            }
+        }.onFailure { failures += it }
+
+        val error = IllegalArgumentException(
+            "Could not read the MP4 video track or decode its first frame. " +
+                "File size: ${file.length()} bytes. The downloaded file may be incomplete or use an unsupported codec."
+        )
+        failures.forEach(error::addSuppressed)
+        throw error
     }
 
     private fun decodeTimedFrames(file: File, mime: String, durationMs: Int): List<TimedFrame> {
