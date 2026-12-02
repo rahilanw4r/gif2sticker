@@ -11,6 +11,10 @@ import android.graphics.Rect
 import android.media.MediaMetadataRetriever
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaCodec
+import android.media.MediaCodec.BufferInfo
+import android.media.Image
+import java.nio.ByteOrder
 import android.net.Uri
 import android.os.Build
 import pl.droidsonroids.gif.GifDrawable
@@ -148,28 +152,27 @@ object AnimatedStickerEngine {
 
     private fun videoDuration(file: File): Int {
         val failures = mutableListOf<Throwable>()
-
-        // First try the platform retriever's container metadata.
         runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(file.absolutePath)
-                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull() ?: 0L
-                if (duration > 0L) return duration.coerceAtMost(MAX_DURATION_MS.toLong()).toInt()
-            } finally {
-                retriever.release()
+            MediaMetadataRetriever().let { retriever ->
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 0L
+                    if (duration > 0L) return duration.coerceAtMost(MAX_DURATION_MS.toLong()).toInt()
+                } finally { retriever.release() }
             }
         }.onFailure { failures += it }
 
-        // X GIF MP4s sometimes omit duration metadata. Read the video track directly.
+        // Read the MP4 track directly. A valid track can exist even when the
+        // container omits duration metadata, so do not reject it prematurely.
         runCatching {
-            val extractor = MediaExtractor()
-            try {
-                extractor.setDataSource(file.absolutePath)
-                for (index in 0 until extractor.trackCount) {
-                    val format = extractor.getTrackFormat(index)
-                    if (format.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) {
+            MediaExtractor().let { extractor ->
+                try {
+                    extractor.setDataSource(file.absolutePath)
+                    for (index in 0 until extractor.trackCount) {
+                        val format = extractor.getTrackFormat(index)
+                        val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (!mime.startsWith("video/")) continue
                         val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
                             format.getLong(MediaFormat.KEY_DURATION) else 0L
                         if (durationUs > 0L) {
@@ -177,41 +180,31 @@ object AnimatedStickerEngine {
                         }
                         extractor.selectTrack(index)
                         var lastSampleUs = 0L
-                        while (extractor.sampleTime >= 0L) {
+                        var samples = 0
+                        while (extractor.sampleTime >= 0L && samples < 100_000) {
                             lastSampleUs = extractor.sampleTime
+                            samples++
                             if (!extractor.advance()) break
                         }
                         if (lastSampleUs > 0L) {
                             return (lastSampleUs / 1_000L).coerceIn(MIN_DURATION_MS.toLong(), MAX_DURATION_MS.toLong()).toInt()
                         }
+                        // Track metadata is enough to attempt MediaCodec decoding;
+                        // some short X loops report no duration/sample timestamps.
+                        return 2_000
                     }
-                }
-            } finally {
-                extractor.release()
+                    throw IllegalArgumentException("MP4 container has no video track (tracks=${extractor.trackCount}).")
+                } finally { extractor.release() }
             }
         }.onFailure { failures += it }
 
-        // Last-resort proof of playability, even when duration is absent.
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(file.absolutePath)
-                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
-                    ?: throw IllegalArgumentException("No decodable video frame.")
-                frame.recycle()
-                return 2_000
-            } finally {
-                retriever.release()
-            }
-        }.onFailure { failures += it }
-
-        val error = IllegalArgumentException(
-            "Could not read the MP4 video track or decode its first frame. " +
-                "File size: ${file.length()} bytes. The downloaded file may be incomplete or use an unsupported codec."
+        val details = failures.joinToString("; ") { error ->
+            "${error.javaClass.simpleName}: ${error.message ?: "no detail"}"
+        }.ifBlank { "No video track metadata was available." }
+        throw IllegalArgumentException(
+            "Cannot inspect this downloaded video ( ${file.length()} bytes ). Decoder details: $details",
+            failures.firstOrNull()
         )
-        failures.forEach(error::addSuppressed)
-        throw error
     }
 
     private fun decodeTimedFrames(file: File, mime: String, durationMs: Int): List<TimedFrame> {
@@ -326,45 +319,158 @@ object AnimatedStickerEngine {
     }
 
     private fun decodeVideoFrames(file: File, durationMs: Int): List<TimedFrame> {
-        val count = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
-        val retriever = MediaMetadataRetriever()
-        val frames = ArrayList<TimedFrame>(count)
+        val retrieverFailure: Throwable
         try {
-            retriever.setDataSource(file.absolutePath)
-            var lastSuccessfulBitmap: Bitmap? = null
-            // Ensure timestampUs never lands exactly at or past EOF where retriever returns null
-            val safeDurationUs = (durationMs.toLong() * 1_000L - 40_000L).coerceAtLeast(0L)
-            repeat(count) { index ->
-                val timestampUs = if (count > 1) index.toLong() * safeDurationUs / (count - 1) else 0L
-                val timestampMs = timestampUs / 1_000L
-                val decoded = if (Build.VERSION.SDK_INT >= 28) {
-                    runCatching {
-                        retriever.getScaledFrameAtTime(
-                            timestampUs,
-                            MediaMetadataRetriever.OPTION_CLOSEST,
-                            SIZE,
-                            SIZE
-                        )
-                    }.getOrNull() ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                } else {
-                    retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
-                        ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } ?: lastSuccessfulBitmap?.copy(Bitmap.Config.ARGB_8888, true)
-                ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+            val retriever = MediaMetadataRetriever()
+            val frames = ArrayList<TimedFrame>()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val count = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
+                var last: Bitmap? = null
+                val safeDurationUs = (durationMs.toLong() * 1_000L - 40_000L).coerceAtLeast(0L)
+                repeat(count) { index ->
+                    val timestampUs = if (count > 1) index.toLong() * safeDurationUs / (count - 1) else 0L
+                    val decoded = if (Build.VERSION.SDK_INT >= 28) {
+                        runCatching { retriever.getScaledFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST, SIZE, SIZE) }
+                            .getOrNull() ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                    } else {
+                        retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                            ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    } ?: last?.copy(Bitmap.Config.ARGB_8888, true)
+                    if (decoded != null) {
+                        val cropped = centerCrop(decoded)
+                        if (decoded !== cropped) decoded.recycle()
+                        last = cropped
+                        frames += TimedFrame(cropped, timestampUs / 1_000L)
+                    }
+                }
+                if (frames.size >= 2) return frames
+                frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+                throw IllegalArgumentException("Android retriever returned fewer than two frames.")
+            } finally { retriever.release() }
+        } catch (error: Throwable) {
+            retrieverFailure = error
+        }
 
-                if (decoded != null) {
-                    val cropped = centerCrop(decoded)
-                    if (decoded !== cropped) decoded.recycle()
-                    lastSuccessfulBitmap = cropped
-                    frames += TimedFrame(cropped, timestampMs)
+        // Independent platform decoder path: MediaExtractor feeds MediaCodec,
+        // and decoded YUV output images are converted to RGB bitmaps.
+        return try {
+            decodeVideoWithMediaCodec(file, durationMs)
+        } catch (codecError: Throwable) {
+            codecError.addSuppressed(retrieverFailure)
+            throw IllegalArgumentException(
+                "Video decoding failed. MediaCodec: ${codecError.javaClass.simpleName}: ${codecError.message}; " +
+                    "MediaMetadataRetriever: ${retrieverFailure.javaClass.simpleName}: ${retrieverFailure.message}",
+                codecError
+            )
+        }
+    }
+
+    private fun decodeVideoWithMediaCodec(file: File, durationMs: Int): List<TimedFrame> {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        val frames = ArrayList<TimedFrame>()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            var track = -1
+            var format: MediaFormat? = null
+            for (index in 0 until extractor.trackCount) {
+                val candidate = extractor.getTrackFormat(index)
+                if (candidate.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")) {
+                    track = index
+                    format = candidate
+                    break
                 }
             }
-            require(frames.size >= 2) { "The source does not contain enough frames to animate." }
+            require(track >= 0 && format != null) { "No decodable video track found in MP4." }
+            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            decoder = MediaCodec.createDecoderByType(mime)
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            extractor.selectTrack(track)
+
+            val info = BufferInfo()
+            var inputEnded = false
+            var outputEnded = false
+            var nextTargetUs = 0L
+            val intervalUs = (durationMs.toLong() * 1_000L / MAX_FRAMES).coerceAtLeast(1L)
+            var iterations = 0
+            while (!outputEnded && iterations++ < 200_000) {
+                if (!inputEnded) {
+                    val inputIndex = decoder.dequeueInputBuffer(10_000)
+                    if (inputIndex >= 0) {
+                        val input = decoder.getInputBuffer(inputIndex)!!
+                        input.clear()
+                        val size = extractor.readSampleData(input, 0)
+                        if (size < 0) {
+                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEnded = true
+                        } else {
+                            decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                val outputIndex = decoder.dequeueOutputBuffer(info, 10_000)
+                when {
+                    outputIndex >= 0 -> {
+                        if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < MAX_FRAMES) {
+                            val image = decoder.getOutputImage(outputIndex)
+                            if (image != null) {
+                                try {
+                                    val bitmap = imageToBitmap(image)
+                                    frames += TimedFrame(centerCrop(bitmap).also { bitmap.recycle() }, info.presentationTimeUs / 1_000L)
+                                    nextTargetUs = info.presentationTimeUs + intervalUs
+                                } finally { image.close() }
+                            }
+                        }
+                        outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        decoder.releaseOutputBuffer(outputIndex, false)
+                    }
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                }
+            }
+            require(frames.size >= 2) { "MediaCodec decoded only ${frames.size} usable frame(s) from $mime." }
             return frames
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             throw error
-        } finally { retriever.release() }
+        } finally {
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            extractor.release()
+        }
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
+        require(image.format == android.graphics.ImageFormat.YUV_420_888) {
+            "Unsupported decoder output image format: ${image.format}."
+        }
+        val width = image.width
+        val height = image.height
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+        val yBuffer = yPlane.buffer
+        val uBuffer = uPlane.buffer
+        val vBuffer = vPlane.buffer
+        val pixels = IntArray(width * height)
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val y = yBuffer.get(row * yPlane.rowStride + col * yPlane.pixelStride).toInt() and 0xff
+                val uvRow = row / 2
+                val uvCol = col / 2
+                val u = (uBuffer.get(uvRow * uPlane.rowStride + uvCol * uPlane.pixelStride).toInt() and 0xff) - 128
+                val v = (vBuffer.get(uvRow * vPlane.rowStride + uvCol * vPlane.pixelStride).toInt() and 0xff) - 128
+                val yy = (y - 16).coerceAtLeast(0)
+                val r = ((298 * yy + 409 * v + 128) shr 8).coerceIn(0, 255)
+                val g = ((298 * yy - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)
+                val b = ((298 * yy + 516 * u + 128) shr 8).coerceIn(0, 255)
+                pixels[row * width + col] = (0xff shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     private fun selectEvenly(values: List<Int>, maxCount: Int): List<Int> {
