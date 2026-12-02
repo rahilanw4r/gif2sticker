@@ -382,11 +382,13 @@ object AnimatedStickerEngine {
                     break
                 }
             }
-            require(track >= 0 && format != null) { "No decodable video track found in MP4." }
-            val mime = format.getString(MediaFormat.KEY_MIME)!!
-            decoder = MediaCodec.createDecoderByType(mime)
-            decoder.configure(format, null, null, 0)
-            decoder.start()
+            require(track >= 0) { "No decodable video track found in MP4." }
+            val trackFormat = format ?: error("Video track format is unavailable.")
+            val mime = trackFormat.getString(MediaFormat.KEY_MIME)!!
+            val codec = MediaCodec.createDecoderByType(mime)
+            decoder = codec
+            codec.configure(trackFormat, null, null, 0)
+            codec.start()
             extractor.selectTrack(track)
 
             val info = BufferInfo()
@@ -397,26 +399,26 @@ object AnimatedStickerEngine {
             var iterations = 0
             while (!outputEnded && iterations++ < 200_000) {
                 if (!inputEnded) {
-                    val inputIndex = decoder.dequeueInputBuffer(10_000)
+                    val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
-                        val input = decoder.getInputBuffer(inputIndex)!!
+                        val input = codec.getInputBuffer(inputIndex)!!
                         input.clear()
                         val size = extractor.readSampleData(input, 0)
                         if (size < 0) {
-                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEnded = true
                         } else {
-                            decoder.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
+                            codec.queueInputBuffer(inputIndex, 0, size, extractor.sampleTime, 0)
                             extractor.advance()
                         }
                     }
                 }
 
-                val outputIndex = decoder.dequeueOutputBuffer(info, 10_000)
+                val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
                 when {
                     outputIndex >= 0 -> {
                         if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < MAX_FRAMES) {
-                            val image = decoder.getOutputImage(outputIndex)
+                            val image = codec.getOutputImage(outputIndex)
                             if (image != null) {
                                 try {
                                     val bitmap = imageToBitmap(image)
@@ -426,7 +428,7 @@ object AnimatedStickerEngine {
                             }
                         }
                         outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                        decoder.releaseOutputBuffer(outputIndex, false)
+                        codec.releaseOutputBuffer(outputIndex, false)
                     }
                     outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                 }
