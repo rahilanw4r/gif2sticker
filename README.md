@@ -5,9 +5,9 @@ A minimal, local-first Android app for converting GIFs, videos, images, and publ
 ## Current build (0.5.1)
 
 - Import images, GIFs, and videos from Android's system picker.
-- Paste a public X post URL to resolve and download the first available media item through the FxTwitter API.
+- Paste a public X post URL to resolve and download supported photos, GIFs and videos through the FxTwitter API.
 - Encode looping animated WebP from GIF/video frames.
-- Normalize output to 512 × 512, use the first 10 seconds, and reduce frame count/quality to target the 500 KB animated sticker limit.
+- Normalize output to 512 × 512, use up to the first 10 seconds, preserve GIF frame timing where possible, and adapt frame sampling/quality to target the 500 KB animated sticker limit.
 - Keep a permanent on-device sticker library independent of WhatsApp pack limits.
 - Share individual WebP files through Android's share sheet.
 - Expose the local library through WhatsApp's documented sticker-pack ContentProvider. Once at least three stickers exist, the user can explicitly add the pack to WhatsApp.
@@ -16,10 +16,10 @@ A minimal, local-first Android app for converting GIFs, videos, images, and publ
 ## Known limitations
 
 - X downloads depend on the third-party FxTwitter API and publicly accessible post media. X or FxTwitter can change availability. The current downloader takes the first available media item.
-- Crop is currently a centered square crop. A manual crop/trim timeline editor is not yet included; the first 10 seconds are used automatically.
+- Video frames use a centered square crop; GIF and still-image inputs are fitted within the square canvas. A manual crop/trim timeline editor is not yet included; up to the first 10 seconds are used automatically.
 - The app preserves source transparency where the input decoder provides an alpha channel. It does not perform automatic background removal.
 - The WhatsApp pack integration exposes up to 30 animated stickers and requires at least 3, in line with WhatsApp's documented pack rules. The local library can contain more.
-- The current pack is animated-only. Static and animated stickers cannot be mixed in one WhatsApp pack.
+- Static and animated stickers are exposed as separate WhatsApp packs; they are not mixed in one pack.
 
 ## Requirements and references
 
@@ -42,7 +42,7 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## GitHub Actions
 
-Every push to `main` and every pull request runs Android CI. The workflow uploads a debug APK ZIP under the run's **Artifacts** section (14-day retention).
+Every push to `main` and every pull request runs unit tests and builds a debug APK. The APK is retained as a GitHub Actions artifact for 14 days. Pushes to `main` and manual workflow runs also publish a direct development APK under [GitHub Releases](https://github.com/rahilanw4r/gif2sticker/releases). Release publishing runs in a separate, permission-scoped job; pull requests cannot publish releases.
 
 Signed releases require repository Actions secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. Keep the signing keystore backed up securely.
 
