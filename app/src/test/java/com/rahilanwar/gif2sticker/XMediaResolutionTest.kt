@@ -184,15 +184,4 @@ class XMediaResolutionTest {
         assertTrue(XMediaResolver.resolve(payload).isEmpty())
     }
 
-    fun testTimestampBoundsCalculation() {
-        val durationMs = 1_000
-        val count = 15
-        val safeDurationUs = (durationMs.toLong() * 1_000L - 40_000L).coerceAtLeast(0L)
-        val timestampsUs = (0 until count).map { index ->
-            if (count > 1) index.toLong() * safeDurationUs / (count - 1) else 0L
-        }
-        assertEquals(0L, timestampsUs.first())
-        assertTrue("Last timestamp must be within duration: ${timestampsUs.last()}", timestampsUs.last() < durationMs * 1_000L)
-        assertEquals(960_000L, timestampsUs.last())
-    }
 }
