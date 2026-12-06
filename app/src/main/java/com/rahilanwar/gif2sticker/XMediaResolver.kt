@@ -117,8 +117,13 @@ object XMediaResolver {
         if (gif || type == "video" || direct.contains("/vid/") ||
             isMp4Url(direct) || isMp4Url(transcode) || variantsFound.isNotEmpty()) {
             val urls = variantsFound.map { it.first }.toMutableList()
-            if (isHttpMediaUrl(transcode) && isMp4Url(transcode) && !transcode.contains(".m3u8", true)) urls += transcode
-            if (isHttpMediaUrl(direct) && isMp4Url(direct) && !direct.contains(".m3u8", true)) urls += direct
+            // A direct/default URL may use an unsupported codec (for example
+            // AV1). Keep it only as a last-resort candidate when metadata did
+            // not provide any compatible MP4 variants.
+            if (urls.isEmpty()) {
+                if (isHttpMediaUrl(transcode) && isMp4Url(transcode) && !transcode.contains(".m3u8", true)) urls += transcode
+                if (isHttpMediaUrl(direct) && isMp4Url(direct) && !direct.contains(".m3u8", true)) urls += direct
+            }
             if (urls.isEmpty() && gif) {
                 val thumbId = Regex(
                     """tweet_video_thumb/([A-Za-z0-9_-]+)\.(?:jpg|jpeg|png)""",
