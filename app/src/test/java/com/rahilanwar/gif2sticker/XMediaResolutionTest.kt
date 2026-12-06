@@ -155,6 +155,37 @@ class XMediaResolutionTest {
     }
 
     @Test
+
+    @Test
+    fun testResolverKeepsFallbackMp4VariantsForSameAttachment() {
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("formats", JSONArray()
+                    .put(JSONObject().put("container", "mp4").put("codec", "h264")
+                        .put("bitrate", 900_000).put("url", "https://video.twimg.com/tweet_video/high.mp4"))
+                    .put(JSONObject().put("container", "mp4").put("codec", "avc1.4d401e")
+                        .put("bitrate", 450_000).put("url", "https://video.twimg.com/tweet_video/low.mp4")))))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(2, resolved.size)
+        assertEquals("https://video.twimg.com/tweet_video/high.mp4", resolved[0].url)
+        assertEquals("https://video.twimg.com/tweet_video/low.mp4", resolved[1].url)
+        assertEquals(resolved[0].mediaGroup, resolved[1].mediaGroup)
+    }
+
+    @Test
+    fun testResolverRejectsHlsAndNonHttpsMediaUrls() {
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "video")
+                .put("formats", JSONArray()
+                    .put(JSONObject().put("container", "mp4").put("codec", "h264")
+                        .put("url", "http://video.twimg.com/tweet_video/insecure.mp4"))
+                    .put(JSONObject().put("container", "m3u8").put("codec", "h264")
+                        .put("url", "https://video.twimg.com/tweet_video/stream.m3u8")))))))
+        assertTrue(XMediaResolver.resolve(payload).isEmpty())
+    }
+
     fun testTimestampBoundsCalculation() {
         val durationMs = 1_000
         val count = 15
