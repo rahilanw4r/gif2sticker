@@ -800,6 +800,7 @@ private fun AboutGif2StickerDialog(onDismiss: () -> Unit) {
 
 @Composable
 private fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Privacy Policy") },
@@ -843,14 +844,15 @@ private fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
                 )
                 TextButton(
                     onClick = {
-                        // The complete policy is also published with the open-source project.
                         runCatching {
-                            // Open the repository policy in the user's browser.
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/rahilanw4r/gif2sticker/blob/main/PRIVACY.md")))
+                        }.onFailure {
+                            Toast.makeText(context, "Could not open the full policy.", Toast.LENGTH_SHORT).show()
                         }
                     },
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text(" ")
+                    Text("View full policy online")
                 }
             }
         },
