@@ -509,7 +509,7 @@ private fun Gif2StickerHome(
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { showAbout = true }) {
-                    Icon(Icons.Default.Info, contentDescription = "About Gif2Sticker")
+                    Text("i", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         },
