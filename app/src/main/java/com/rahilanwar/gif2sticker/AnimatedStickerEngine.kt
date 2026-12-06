@@ -33,7 +33,7 @@ object AnimatedStickerEngine {
     private const val MAX_DURATION_MS = 10_000
     private const val MIN_DURATION_MS = 200
     // Keep substantially more temporal samples than the old 12-frame cap.
-    // Bounded frame budget: 15 fps for short clips, capped for WhatsApp's 10s limit.
+    // Bounded frame budget: up to 20 fps for short clips, capped for WhatsApp's 10s limit.
     private const val MAX_FRAMES = 60
     private const val VIDEO_FPS = 20
 
@@ -84,7 +84,7 @@ object AnimatedStickerEngine {
                     validateAnimatedWebp(output)
                     if (lastSize in 1..MAX_BYTES) return output
                     lastError = IllegalArgumentException("Animated WebP is larger than 500 KB.")
-                } catch (error: Throwable) {
+                } catch (error: Exception) {
                     lastError = error
                 }
             }
