@@ -477,6 +477,7 @@ private fun Gif2StickerHome(
     var message by remember { mutableStateOf("Paste a public X post link or import media from your device.") }
     var busy by remember { mutableStateOf(false) }
     var previewSticker by remember { mutableStateOf<StickerItem?>(null) }
+    var showAbout by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
@@ -500,6 +501,10 @@ private fun Gif2StickerHome(
                 Column {
                     Text("Gif2Sticker", style = MaterialTheme.typography.headlineSmall)
                     Text("Make it a sticker.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { showAbout = true }) {
+                    Icon(Icons.Default.Info, contentDescription = "About Gif2Sticker")
                 }
             }
         },
@@ -651,9 +656,64 @@ private fun Gif2StickerHome(
             }
         }
     }
+    if (showAbout) {
+        AboutGif2StickerDialog(onDismiss = { showAbout = false })
+    }
     previewSticker?.let { item ->
         AnimatedStickerPreviewDialog(file = File(item.path), title = item.name, onDismiss = { previewSticker = null })
     }
+}
+
+@Composable
+private fun AboutGif2StickerDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    fun openUrl(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(context, "Could not open link.", Toast.LENGTH_SHORT).show()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.rahilanwar.gif2sticker.R.drawable.ic_logo),
+                contentDescription = "Gif2Sticker logo",
+                modifier = Modifier.size(64.dp)
+            )
+        },
+        title = { Text("Gif2Sticker") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 520.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Make it a sticker. • Open source", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider()
+                Text("Features", style = MaterialTheme.typography.titleMedium)
+                Text("• Download photos, videos and GIF posts from public X links")
+                Text("• Import multiple images and videos from your device")
+                Text("• Create animated and static WebP stickers")
+                Text("• Preview, save, manage and export your stickers")
+                Text("• Add sticker packs to WhatsApp")
+                Text("• Local-first library: your media stays on your device")
+                HorizontalDivider()
+                Text("About the developer", style = MaterialTheme.typography.titleMedium)
+                Text("Rahil Anwar", style = MaterialTheme.typography.titleSmall)
+                Text("Android & Open-Source Developer", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { openUrl("https://t.me/RahilAnw4r") }) {
+                    Text("Developer contact · t.me/RahilAnw4r")
+                }
+                HorizontalDivider()
+                Text("Project resources", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { openUrl("https://github.com/rahilanw4r") }) { Text("GitHub developer profile") }
+                TextButton(onClick = { openUrl("https://github.com/rahilanw4r/gif2sticker") }) { Text("Source code") }
+                TextButton(onClick = { openUrl("https://github.com/rahilanw4r/gif2sticker/issues") }) { Text("Report a bug / Request a feature") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }
 
 @Composable
