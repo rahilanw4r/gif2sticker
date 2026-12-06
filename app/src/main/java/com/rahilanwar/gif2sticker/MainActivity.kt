@@ -503,32 +503,43 @@ class MainActivity : ComponentActivity() {
     /** Reads MP4 top-level box headers for diagnostics without loading the file into memory. */
     private fun inspectMp4TopLevelBoxes(file: File): String = runCatching {
         java.io.RandomAccessFile(file, "r").use { raf ->
-            val names = ArrayList<String>()
-            var position = 0L
-            val length = raf.length()
-            while (position + 8L <= length && names.size < 24) {
-                raf.seek(position)
-                val size32 = raf.readInt().toLong() and 0xffffffffL
-                val typeBytes = ByteArray(4)
-                raf.readFully(typeBytes)
-                val type = String(typeBytes, Charsets.US_ASCII)
-                val headerSize: Long
-                val boxSize: Long
-                if (size32 == 1L && position + 16L <= length) {
-                    boxSize = raf.readLong()
-                    headerSize = 16L
-                } else {
-                    headerSize = 8L
-                    boxSize = if (size32 == 0L) length - position else size32
+            val output = ArrayList<String>()
+            val containerTypes = setOf("moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex")
+            fun scan(start: Long, end: Long, depth: Int) {
+                if (depth > 6 || output.size >= 80) return
+                var position = start
+                while (position + 8L <= end && output.size < 80) {
+                    raf.seek(position)
+                    val size32 = raf.readInt().toLong() and 0xffffffffL
+                    val typeBytes = ByteArray(4)
+                    raf.readFully(typeBytes)
+                    val type = String(typeBytes, Charsets.US_ASCII)
+                    val headerSize: Long
+                    val boxSize: Long
+                    if (size32 == 1L && position + 16L <= end) {
+                        boxSize = raf.readLong()
+                        headerSize = 16L
+                    } else {
+                        headerSize = 8L
+                        boxSize = if (size32 == 0L) end - position else size32
+                    }
+                    if (boxSize < headerSize || position + boxSize > end) {
+                        output += "${"  ".repeat(depth)}$type(invalid-size:$boxSize)"
+                        break
+                    }
+                    output += "${"  ".repeat(depth)}$type:$boxSize"
+                    val payloadStart = position + headerSize
+                    val boxEnd = position + boxSize
+                    if (type in containerTypes) {
+                        // FullBox containers have a version/flags prefix before children.
+                        val childStart = if (type in setOf("meta")) payloadStart + 4L else payloadStart
+                        if (childStart < boxEnd) scan(childStart, boxEnd, depth + 1)
+                    }
+                    position = boxEnd
                 }
-                if (boxSize < headerSize || position + boxSize > length) {
-                    names += "$type(invalid-size:$boxSize)"
-                    break
-                }
-                names += "$type:$boxSize"
-                position += boxSize
             }
-            names.joinToString(", ").ifBlank { "no top-level boxes" }
+            scan(0L, raf.length(), 0)
+            output.joinToString(" | ").ifBlank { "no MP4 boxes" }
         }
     }.getOrDefault("unreadable")
 
