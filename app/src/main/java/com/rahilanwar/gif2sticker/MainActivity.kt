@@ -186,7 +186,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun downloadXMedia(postUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val id = Regex("""(?:status|statuses)/(\\d+)""", RegexOption.IGNORE_CASE)
+        val id = Regex("""(?:status|statuses)/(\d+)""", RegexOption.IGNORE_CASE)
             .find(postUrl.trim())?.groupValues?.get(1)
             ?: error("Paste a valid public X post URL.")
 
@@ -240,20 +240,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun fetchXPostPayload(id: String): JSONObject {
-        val handle = Regex(
-            """(?:https?://)?(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/status/$id""",
-            RegexOption.IGNORE_CASE
-        ).find(postUrl.trim())?.groupValues?.get(1)
-        val endpoints = buildList {
-            add("https://api.fxtwitter.com/2/status/$id")
-            if (!handle.isNullOrBlank()) add("https://api.vxtwitter.com/$handle/status/$id")
-            add("https://api.vxtwitter.com/i/status/$id")
-            add("https://api.fxtwitter.com/status/$id")
-        }.distinct()
+        val endpoints = listOf(
+            "https://api.fxtwitter.com/2/status/$id",
+            "https://api.fxtwitter.com/status/$id"
+        )
         var lastError: Exception? = null
         for (endpoint in endpoints) {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 12_000
                     readTimeout = 18_000
                     setRequestProperty("User-Agent", "Gif2Sticker-Android/0.6")
@@ -275,22 +270,17 @@ class MainActivity : ComponentActivity() {
                     }
                     result.toString()
                 }.orEmpty()
-                connection.disconnect()
                 if (code in 200..299 && body.isNotBlank()) {
                     if (!contentType.contains("json") && !body.trimStart().startsWith("{")) {
                         lastError = IllegalStateException("X lookup returned a non-JSON response (HTTP $code, $contentType).")
                         continue
                     }
                     val json = JSONObject(body)
-                    // FxTwitter can return an API error inside an HTTP 200 envelope.
                     val apiCode = json.optInt("code", code)
                     if (apiCode !in 200..299) {
                         lastError = IllegalStateException("FxTwitter API returned code $apiCode: ${json.optString("message", "post unavailable")}.")
                         continue
                     }
-                    // Validate the actual resolver output. A non-empty
-                    // media object can still contain only a poster/unsupported
-                    // payload; do not stop before trying the alternate endpoint.
                     if (XMediaResolver.resolve(json).isNotEmpty()) return json
                     lastError = IllegalStateException("X post was found, but its response contains no downloadable media variants.")
                 } else {
@@ -298,6 +288,8 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (error: Exception) {
                 lastError = error
+            } finally {
+                connection?.disconnect()
             }
         }
         throw lastError ?: IllegalStateException("X lookup failed. The post may be private, deleted, or unavailable.")
@@ -305,7 +297,7 @@ class MainActivity : ComponentActivity() {
 
     private fun fetchVxPostPayload(postUrl: String, id: String): JSONObject {
         val handle = Regex(
-            """(?:https?://)?(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]{1,15})/status/$id""",
+            """(?:https?://)?(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/status/$id""",
             RegexOption.IGNORE_CASE
         ).find(postUrl.trim())?.groupValues?.get(1)
         val endpoints = buildList {
