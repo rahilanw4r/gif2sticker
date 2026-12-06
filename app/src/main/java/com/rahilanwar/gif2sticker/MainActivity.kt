@@ -450,13 +450,17 @@ class MainActivity : ComponentActivity() {
             extractor.setDataSource(file.absolutePath)
             var videoTrack = -1
             var videoMime = ""
+            val trackDetails = ArrayList<String>()
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                val durationUs = runCatching {
+                    if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else -1L
+                }.getOrDefault(-1L)
+                trackDetails += "track$index=$mime durationUs=$durationUs"
                 if (mime.startsWith("video/")) {
                     videoTrack = index
                     videoMime = mime
-                    break
                 }
             }
             require(videoTrack >= 0) {
@@ -469,6 +473,7 @@ class MainActivity : ComponentActivity() {
                 }.getOrDefault("unavailable")
                 val boxes = inspectMp4TopLevelBoxes(file)
                 "Downloaded response has no readable video track (${file.length()} bytes). " +
+                    "Extractor tracks: ${extractor.trackCount} [${trackDetails.joinToString("; ").ifBlank { "none" }}]. " +
                     "Response: $responseInfo. Signature: $signature. MP4 boxes: $boxes. No broken item was saved."
             }
             val format = extractor.getTrackFormat(videoTrack)
