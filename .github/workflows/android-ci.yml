@@ -5,7 +5,7 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -36,3 +36,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Publish direct APK download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.sha }}
+          name: "Gif2Sticker development build ${{ github.run_number }}"
+          prerelease: true
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: app/build/outputs/apk/debug/*.apk
