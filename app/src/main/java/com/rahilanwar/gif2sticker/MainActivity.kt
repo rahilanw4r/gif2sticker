@@ -357,7 +357,7 @@ class MainActivity : ComponentActivity() {
             val contentRange = connection.getHeaderField("Content-Range").orEmpty()
             // Never save an unexpected partial CDN response as a complete video.
             if (code == HttpURLConnection.HTTP_PARTIAL) {
-                val match = Regex("""bytes\\s+(\\d+)-(\\d+)/(\\d+)""", RegexOption.IGNORE_CASE).find(contentRange)
+                val match = Regex("""bytes\s+(\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE).find(contentRange)
                 val start = match?.groupValues?.get(1)?.toLongOrNull()
                 val end = match?.groupValues?.get(2)?.toLongOrNull()
                 val total = match?.groupValues?.get(3)?.toLongOrNull()
