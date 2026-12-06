@@ -18,6 +18,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -480,6 +484,7 @@ private fun Gif2StickerHome(
     var showAbout by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
@@ -519,38 +524,58 @@ private fun Gif2StickerHome(
             if (tab == 0) {
                 Text("Create a sticker", style = MaterialTheme.typography.headlineSmall)
                 Text("Turn X posts, GIFs, videos and photos into WhatsApp stickers.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Download from X", style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(
-                    value = xUrl, onValueChange = { xUrl = it }, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Paste X post link") }, singleLine = true,
-                    shape = MaterialTheme.shapes.large,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    trailingIcon = {
-                        if (xUrl.isNotEmpty()) IconButton(onClick = {
-                            xUrl = ""
-                            message = "Link cleared. Paste another X post link."
-                        }) { Icon(Icons.Default.Close, contentDescription = "Clear X link") }
-                    }
-                )
-                Button(
-                    enabled = !busy && xUrl.isNotBlank(),
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            message = "Finding media in the X post…"
-                            runCatching { downloadX(xUrl) }
-                                .onSuccess { downloaded ->
-                                    media.clear()
-                                    media.addAll(loadMedia())
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Download from X", style = MaterialTheme.typography.titleLarge)
+                        OutlinedTextField(
+                            value = xUrl, onValueChange = { xUrl = it }, modifier = Modifier.fillMaxWidth(),
+                            placeholder = { Text("Paste X post link") }, singleLine = true,
+                            leadingIcon = { Text("𝕏", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 6.dp)) },
+                            shape = MaterialTheme.shapes.large,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            trailingIcon = {
+                                if (xUrl.isNotEmpty()) IconButton(onClick = {
                                     xUrl = ""
-                                    message = "Downloaded ${downloaded.size} media item(s). Convert them below."
+                                    message = "Link cleared. Paste another X post link."
+                                }) { Icon(Icons.Default.Close, contentDescription = "Clear X link") }
+                                else IconButton(onClick = {
+                                    val pasted = clipboard.getText()?.text.orEmpty()
+                                    if (pasted.isNotBlank()) { xUrl = pasted.trim(); message = "Link pasted. Ready to download." }
+                                    else Toast.makeText(context, "Clipboard is empty.", Toast.LENGTH_SHORT).show()
+                                }) { Text("▣", style = MaterialTheme.typography.headlineSmall) }
+                            }
+                        )
+                        Button(
+                            enabled = !busy && xUrl.isNotBlank(),
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    message = "Finding media in the X post…"
+                                    runCatching { downloadX(xUrl) }
+                                        .onSuccess { downloaded ->
+                                            media.clear()
+                                            media.addAll(loadMedia())
+                                            xUrl = ""
+                                            message = "Downloaded ${downloaded.size} media item(s). Convert them below."
+                                        }
+                                        .onFailure { message = it.message ?: "X download failed." }
+                                    busy = false
                                 }
-                                .onFailure { message = it.message ?: "X download failed." }
-                            busy = false
-                        }
-                    }, modifier = Modifier.fillMaxWidth()
-                ) { Text(if (busy) "Working…" else "Download media") }
-                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                            shape = MaterialTheme.shapes.large
+                        ) { Text(if (busy) "Working…" else "Download media") }
+                    }
+                }
+                if (message != "Paste a public X post link or import media from your device.") {
+                    val isError = listOf("failed", "invalid", "unsupported", "could not", "no downloadable", "error").any { message.contains(it, true) }
+                    Card(colors = CardDefaults.cardColors(containerColor = if (isError) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f))) {
+                        Text(message, Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall, color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer)
+                    }
+                }
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Your media", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -582,7 +607,14 @@ private fun Gif2StickerHome(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(media, key = { it.path }) { item ->
                         Card {
-                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val thumbnail = remember(item.path) { loadMediaThumbnail(item.path) }
+                                if (thumbnail != null) {
+                                    Image(thumbnail.asImageBitmap(), contentDescription = item.name, modifier = Modifier.size(68.dp), contentScale = ContentScale.Crop)
+                                } else {
+                                    Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) { Text(if (item.mimeType.startsWith("video/")) "▶" else "▧", style = MaterialTheme.typography.headlineMedium) }
+                                }
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(item.name, maxLines = 1, style = MaterialTheme.typography.titleSmall)
                                     Text(formatBytes(item.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -640,7 +672,14 @@ private fun Gif2StickerHome(
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(stickers, key = { it.path }) { item ->
                             Card {
-                                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val thumbnail = remember(item.path) { loadMediaThumbnail(item.path) }
+                                    if (thumbnail != null) {
+                                        Image(thumbnail.asImageBitmap(), contentDescription = item.name, modifier = Modifier.size(68.dp), contentScale = ContentScale.Crop)
+                                    } else {
+                                        Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) { Text("✦", style = MaterialTheme.typography.headlineMedium) }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                                         Text("${formatBytes(item.size)} • ${if (item.animated) "Animated" else "Static"} WebP • 512 × 512", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -761,6 +800,20 @@ private fun AnimatedStickerPreviewDialog(file: File, title: String, onDismiss: (
         }
     }
 }
+
+
+private fun loadMediaThumbnail(path: String): android.graphics.Bitmap? = runCatching {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, options)
+    options.inSampleSize = when {
+        options.outWidth > 3000 || options.outHeight > 3000 -> 8
+        options.outWidth > 1500 || options.outHeight > 1500 -> 4
+        options.outWidth > 700 || options.outHeight > 700 -> 2
+        else -> 1
+    }
+    options.inJustDecodeBounds = false
+    BitmapFactory.decodeFile(path, options)
+}.getOrNull()
 
 private fun detectMediaMime(file: File): String? {
     val header = ByteArray(16)
