@@ -186,40 +186,57 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun downloadXMedia(postUrl: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val id = Regex("""(?:status|statuses)/(\d+)""", RegexOption.IGNORE_CASE)
+        val id = Regex("""(?:status|statuses)/(\\d+)""", RegexOption.IGNORE_CASE)
             .find(postUrl.trim())?.groupValues?.get(1)
             ?: error("Paste a valid public X post URL.")
 
-        val candidates = XMediaResolver.resolve(fetchXPostPayload(id))
-        if (candidates.isEmpty()) {
-            error("No downloadable GIF, video or photo was found. The post may be private, deleted, or unsupported.")
-        }
-
-        val downloaded = ArrayList<MediaItem>()
-        var lastError: Throwable? = null
-        var fileIndex = 0
-        // Try codec/bitrate alternatives for the same attachment until one
-        // validates. Do not save multiple quality variants as duplicate media.
-        candidates.groupBy { it.mediaGroup }.values.forEach { variants ->
-            var saved = false
-            for (candidate in variants) {
-                try {
-                    downloaded += downloadMediaFile(id, candidate, fileIndex)
-                    fileIndex++
-                    saved = true
-                    break
-                } catch (error: Exception) {
-                    lastError = error
+        suspend fun downloadFromPayload(payload: JSONObject): List<MediaItem> {
+            val candidates = XMediaResolver.resolve(payload)
+            if (candidates.isEmpty()) error("This API response contains no downloadable media URLs.")
+            val downloaded = ArrayList<MediaItem>()
+            var lastError: Throwable? = null
+            var fileIndex = 0
+            candidates.groupBy { it.mediaGroup }.values.forEach { variants ->
+                for (candidate in variants) {
+                    try {
+                        downloaded += downloadMediaFile(id, candidate, fileIndex)
+                        fileIndex++
+                        break
+                    } catch (error: Exception) {
+                        lastError = error
+                    }
                 }
             }
-            if (!saved && variants.isEmpty()) {
-                lastError = IllegalStateException("No usable media variant was found.")
+            if (downloaded.isEmpty()) {
+                throw IllegalStateException(
+                    lastError?.message ?: "Every media URL returned by this service failed validation.",
+                    lastError
+                )
             }
+            return downloaded
         }
-        if (downloaded.isEmpty()) {
-            throw IllegalStateException(lastError?.message ?: "Could not download media from this X post.", lastError)
+
+        // First use FxTwitter. Crucially, a non-empty metadata response is
+        // not considered success: the actual media file must also download
+        // and pass MediaExtractor validation.
+        var fxError: Exception? = null
+        try {
+            return@withContext downloadFromPayload(fetchXPostPayload(id))
+        } catch (error: Exception) {
+            fxError = error
         }
-        downloaded
+
+        // Independent fallback is attempted after a real CDN/download failure,
+        // not merely when the first API returns an empty media array.
+        try {
+            val vxPayload = fetchVxPostPayload(postUrl, id)
+            return@withContext downloadFromPayload(vxPayload)
+        } catch (vxError: Exception) {
+            throw IllegalStateException(
+                "X media download failed through both media providers. FxTwitter: ${fxError?.message ?: "unavailable"}. VXTwitter: ${vxError.message ?: "unavailable"}.",
+                vxError
+            )
+        }
     }
 
     private fun fetchXPostPayload(id: String): JSONObject {
@@ -284,6 +301,49 @@ class MainActivity : ComponentActivity() {
             }
         }
         throw lastError ?: IllegalStateException("X lookup failed. The post may be private, deleted, or unavailable.")
+    }
+
+    private fun fetchVxPostPayload(postUrl: String, id: String): JSONObject {
+        val handle = Regex(
+            """(?:https?://)?(?:www\\.)?(?:x\\.com|twitter\\.com)/([A-Za-z0-9_]{1,15})/status/$id""",
+            RegexOption.IGNORE_CASE
+        ).find(postUrl.trim())?.groupValues?.get(1)
+        val endpoints = buildList {
+            if (!handle.isNullOrBlank()) add("https://api.vxtwitter.com/$handle/status/$id")
+            add("https://api.vxtwitter.com/i/status/$id")
+        }.distinct()
+        var lastError: Exception? = null
+        for (endpoint in endpoints) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8_000
+                    readTimeout = 12_000
+                    setRequestProperty("User-Agent", "Gif2Sticker-Android/0.6")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = connection.responseCode
+                val contentType = connection.contentType?.substringBefore(';')?.lowercase().orEmpty()
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299 || body.isBlank()) {
+                    lastError = IllegalStateException("VXTwitter returned HTTP $code.")
+                    continue
+                }
+                if (!contentType.contains("json") && !body.trimStart().startsWith("{")) {
+                    lastError = IllegalStateException("VXTwitter returned a non-JSON response.")
+                    continue
+                }
+                val json = JSONObject(body)
+                if (XMediaResolver.resolve(json).isNotEmpty()) return json
+                lastError = IllegalStateException("VXTwitter returned no downloadable media URLs.")
+            } catch (error: Exception) {
+                lastError = error
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        throw lastError ?: IllegalStateException("VXTwitter could not resolve this post.")
     }
 
     private suspend fun downloadMediaFile(id: String, candidate: XMediaCandidate, mediaIndex: Int): MediaItem {
