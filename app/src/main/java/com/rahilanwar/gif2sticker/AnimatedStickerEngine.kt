@@ -35,8 +35,8 @@ object AnimatedStickerEngine {
     private const val MIN_DURATION_MS = 200
     // Keep substantially more temporal samples than the old 12-frame cap.
     // Bounded frame budget: 15 fps for short clips, capped for WhatsApp's 10s limit.
-    private const val MAX_FRAMES = 48
-    private const val VIDEO_FPS = 15
+    private const val MAX_FRAMES = 60
+    private const val VIDEO_FPS = 20
 
     private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
@@ -78,7 +78,7 @@ object AnimatedStickerEngine {
         try {
             // Encode with progressive quality tiers: 68f, 54f, 40f, 28f.
             // Bounded passes keep frame timing fixed and guarantee fitting 500 KB.
-            for (quality in listOf(68f, 54f, 40f, 28f)) {
+            for (quality in listOf(78f, 68f, 58f, 48f, 38f, 28f, 20f, 14f)) {
                 output.delete()
                 try {
                     encodeFrames(context, frames, duration, quality, output)
@@ -123,7 +123,7 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 4,
+                    method = 6,
                     alphaQuality = 100,
                     exact = true,
                     threadLevel = 1
