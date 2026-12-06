@@ -59,11 +59,11 @@ object XMediaResolver {
         if (results.isEmpty()) {
             val raw = payload.toString()
             val direct = Regex(
-                """https://video(?:-s)?\\.twimg\\.com/[A-Za-z0-9_./-]+\\.mp4(?:\\?[^\\s"\\\\]*)?""",
+                """https://video(?:-s)?\.twimg\.com/[A-Za-z0-9_./-]+\.mp4(?:\?[^\s"\\]*)?""",
                 RegexOption.IGNORE_CASE
             ).find(raw)?.value
             val thumbId = Regex(
-                """tweet_video_thumb/([A-Za-z0-9_-]+)\\.(?:jpg|jpeg|png)""",
+                """tweet_video_thumb/([A-Za-z0-9_-]+)\.(?:jpg|jpeg|png)""",
                 RegexOption.IGNORE_CASE
             ).find(raw)?.groupValues?.get(1)
             val url = direct ?: thumbId?.let { "https://video.twimg.com/tweet_video/$it.mp4" }
@@ -121,7 +121,7 @@ object XMediaResolver {
             if (isHttpMediaUrl(direct) && isMp4Url(direct) && !direct.contains(".m3u8", true)) urls += direct
             if (urls.isEmpty() && gif) {
                 val thumbId = Regex(
-                    """tweet_video_thumb/([A-Za-z0-9_-]+)\\.(?:jpg|jpeg|png)""",
+                    """tweet_video_thumb/([A-Za-z0-9_-]+)\.(?:jpg|jpeg|png)""",
                     RegexOption.IGNORE_CASE
                 ).find(thumbnail.ifBlank { direct })?.groupValues?.get(1)
                 if (thumbId != null) urls += "https://video.twimg.com/tweet_video/$thumbId.mp4"
