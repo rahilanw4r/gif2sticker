@@ -179,10 +179,24 @@ class MainActivity : ComponentActivity() {
 
         val downloaded = ArrayList<MediaItem>()
         var lastError: Throwable? = null
-        candidates.forEachIndexed { index, candidate ->
-            runCatching { downloadMediaFile(id, candidate, index) }
-                .onSuccess { downloaded += it }
-                .onFailure { lastError = it }
+        var fileIndex = 0
+        // Try codec/bitrate alternatives for the same attachment until one
+        // validates. Do not save multiple quality variants as duplicate media.
+        candidates.groupBy { it.mediaGroup }.values.forEach { variants ->
+            var saved = false
+            for (candidate in variants) {
+                try {
+                    downloaded += downloadMediaFile(id, candidate, fileIndex)
+                    fileIndex++
+                    saved = true
+                    break
+                } catch (error: Exception) {
+                    lastError = error
+                }
+            }
+            if (!saved && variants.isEmpty()) {
+                lastError = IllegalStateException("No usable media variant was found.")
+            }
         }
         if (downloaded.isEmpty()) {
             throw IllegalStateException(lastError?.message ?: "Could not download media from this X post.", lastError)
@@ -221,12 +235,11 @@ class MainActivity : ComponentActivity() {
                         lastError = IllegalStateException("FxTwitter API returned code $apiCode: ${json.optString("message", "post unavailable")}.")
                         continue
                     }
-                    val status = json.optJSONObject("status") ?: json.optJSONObject("tweet") ?: json
-                    val hasMedia = status.optJSONObject("media") != null ||
-                        status.optJSONObject("extended_entities")?.optJSONArray("media") != null ||
-                        status.optJSONArray("media") != null
-                    if (hasMedia) return json
-                    lastError = IllegalStateException("X post was found, but its response contains no supported media.")
+                    // Validate the actual resolver output. A non-empty
+                    // media object can still contain only a poster/unsupported
+                    // payload; do not stop before trying the alternate endpoint.
+                    if (XMediaResolver.resolve(json).isNotEmpty()) return json
+                    lastError = IllegalStateException("X post was found, but its response contains no downloadable media variants.")
                 } else {
                     lastError = IllegalStateException("X media lookup returned HTTP $code (${contentType.ifBlank { "unknown content type" }}).")
                 }
@@ -347,8 +360,14 @@ class MainActivity : ComponentActivity() {
             require(videoTrack >= 0) {
                 "X returned an MP4-shaped file (${file.length()} bytes), but it contains no video track. The media URL returned an invalid response; no broken item was saved. Try again or send the X post link for diagnosis."
             }
+            val format = extractor.getTrackFormat(videoTrack)
             extractor.selectTrack(videoTrack)
-            val sample = java.nio.ByteBuffer.allocate(64 * 1024)
+            val advertisedBuffer = runCatching {
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE))
+                    format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).toLong() else 0L
+            }.getOrDefault(0L)
+            val bufferSize = advertisedBuffer.coerceIn(64L * 1024L, 8L * 1024L * 1024L).toInt()
+            val sample = java.nio.ByteBuffer.allocateDirect(bufferSize)
             val sampleSize = extractor.readSampleData(sample, 0)
             require(sampleSize > 0) {
                 "X returned a video container with a $videoMime track but no video frames. No broken item was saved."
