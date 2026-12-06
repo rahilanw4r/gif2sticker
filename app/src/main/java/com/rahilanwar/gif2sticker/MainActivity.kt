@@ -354,6 +354,17 @@ class MainActivity : ComponentActivity() {
             val code = connection.responseCode
             if (code !in 200..299) error("Media server returned HTTP $code.")
             val contentType = connection.contentType?.substringBefore(';')?.lowercase().orEmpty()
+            val contentRange = connection.getHeaderField("Content-Range").orEmpty()
+            // Never save an unexpected partial CDN response as a complete video.
+            if (code == HttpURLConnection.HTTP_PARTIAL) {
+                val match = Regex("""bytes\\s+(\\d+)-(\\d+)/(\\d+)""", RegexOption.IGNORE_CASE).find(contentRange)
+                val start = match?.groupValues?.get(1)?.toLongOrNull()
+                val end = match?.groupValues?.get(2)?.toLongOrNull()
+                val total = match?.groupValues?.get(3)?.toLongOrNull()
+                if (start != 0L || end == null || total == null || end != total - 1L) {
+                    error("The media server returned an incomplete HTTP 206 range ($contentRange), not a complete video.")
+                }
+            }
             if (contentType.contains("mpegurl") || candidate.url.substringBefore('?').endsWith(".m3u8", true)) {
                 error("This post only returned an HLS stream. A direct MP4 or GIF file is required.")
             }
@@ -400,7 +411,7 @@ class MainActivity : ComponentActivity() {
             // pass signature detection while exposing zero tracks. Validate
             // the actual container before adding it to the user's library.
             if (candidate.isGif || candidate.isVideo) {
-                validateDownloadedVideo(temp)
+                validateDownloadedVideo(temp, "HTTP $code; type=${contentType.ifBlank { "unknown" }}; finalHost=${runCatching { connection.url.host }.getOrDefault("unknown")}; contentRange=${contentRange.ifBlank { "none" }}")
             }
             val actualExt = when (finalMime) {
                 "image/gif" -> "gif"
@@ -433,7 +444,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun validateDownloadedVideo(file: File) {
+    private fun validateDownloadedVideo(file: File, responseInfo: String = "response details unavailable") {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
@@ -449,7 +460,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
             require(videoTrack >= 0) {
-                "X returned an MP4-shaped file (${file.length()} bytes), but it contains no video track. The media URL returned an invalid response; no broken item was saved. Try again or send the X post link for diagnosis."
+                val signature = runCatching {
+                    file.inputStream().use { input ->
+                        val bytes = ByteArray(16)
+                        val count = input.read(bytes)
+                        bytes.take(count.coerceAtLeast(0)).joinToString(" ") { "%02X".format(it) }
+                    }
+                }.getOrDefault("unavailable")
+                val boxes = inspectMp4TopLevelBoxes(file)
+                "Downloaded response has no readable video track (${file.length()} bytes). " +
+                    "Response: $responseInfo. Signature: $signature. MP4 boxes: $boxes. No broken item was saved."
             }
             val format = extractor.getTrackFormat(videoTrack)
             extractor.selectTrack(videoTrack)
@@ -474,6 +494,38 @@ class MainActivity : ComponentActivity() {
             extractor.release()
         }
     }
+
+    /** Reads MP4 top-level box headers for diagnostics without loading the file into memory. */
+    private fun inspectMp4TopLevelBoxes(file: File): String = runCatching {
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val names = ArrayList<String>()
+            var position = 0L
+            val length = raf.length()
+            while (position + 8L <= length && names.size < 24) {
+                raf.seek(position)
+                val size32 = raf.readInt().toLong() and 0xffffffffL
+                val typeBytes = ByteArray(4)
+                raf.readFully(typeBytes)
+                val type = String(typeBytes, Charsets.US_ASCII)
+                val headerSize: Long
+                val boxSize: Long
+                if (size32 == 1L && position + 16L <= length) {
+                    boxSize = raf.readLong()
+                    headerSize = 16L
+                } else {
+                    headerSize = 8L
+                    boxSize = if (size32 == 0L) length - position else size32
+                }
+                if (boxSize < headerSize || position + boxSize > length) {
+                    names += "$type(invalid-size:$boxSize)"
+                    break
+                }
+                names += "$type:$boxSize"
+                position += boxSize
+            }
+            names.joinToString(", ").ifBlank { "no top-level boxes" }
+        }
+    }.getOrDefault("unreadable")
 
     private suspend fun convertToSticker(item: MediaItem): StickerItem = withContext(Dispatchers.IO) {
         val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.nanoTime()}.webp")
