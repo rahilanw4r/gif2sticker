@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
                         deleteMedia = ::deleteMedia,
                         deleteSticker = ::deleteSticker,
                         shareSticker = ::shareSticker,
+                        shareVideoForSoundSticker = ::shareVideoForSoundSticker,
                         addToWhatsApp = ::addToWhatsApp
                     )
                 }
