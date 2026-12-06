@@ -223,10 +223,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun fetchXPostPayload(id: String): JSONObject {
-        val endpoints = listOf(
-            "https://api.fxtwitter.com/2/status/$id",
-            "https://api.fxtwitter.com/status/$id"
-        )
+        val handle = Regex(
+            """(?:https?://)?(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/status/$id""",
+            RegexOption.IGNORE_CASE
+        ).find(postUrl.trim())?.groupValues?.get(1)
+        val endpoints = buildList {
+            add("https://api.fxtwitter.com/2/status/$id")
+            if (!handle.isNullOrBlank()) add("https://api.vxtwitter.com/$handle/status/$id")
+            add("https://api.vxtwitter.com/i/status/$id")
+            add("https://api.fxtwitter.com/status/$id")
+        }.distinct()
         var lastError: Exception? = null
         for (endpoint in endpoints) {
             try {
