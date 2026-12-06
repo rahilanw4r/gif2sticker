@@ -112,7 +112,7 @@ object AnimatedStickerEngine {
             width = SIZE,
             height = SIZE,
             options = WebPAnimEncoderOptions(
-                minimizeSize = true,
+                minimizeSize = false,
                 allowMixed = true,
                 animParams = WebPMuxAnimParams(backgroundColor = Color.TRANSPARENT, loopCount = 0)
             )
