@@ -57,7 +57,13 @@ object XMediaResolver {
         // VXTwitter exposes media in a separate, flat media_extended array.
         // This is a useful independent fallback when FxTwitter's response
         // does not expose a usable GIF transcode.
-        addArray(payload.optJSONArray("media_extended"), "vx-extended")
+        val vxExtended = payload.optJSONArray("media_extended")
+        if (vxExtended != null) {
+            for (index in 0 until vxExtended.length()) {
+                val entry = vxExtended.optJSONObject(index) ?: continue
+                parse(entry, "vx-extended-$index").filter { !urlImpliesUnsupportedCodec(it.url) }.forEach(::add)
+            }
+        }
 
         // Some VXTwitter responses only include mediaURLs. Keep only known
         // X media hosts and classify tweet_video paths as animated GIFs.
@@ -65,7 +71,7 @@ object XMediaResolver {
         if (vxUrls != null) {
             for (index in 0 until vxUrls.length()) {
                 val url = vxUrls.optString(index)
-                if (!isHttpMediaUrl(url) || url.contains(".m3u8", true)) continue
+                if (!isHttpMediaUrl(url) || url.contains(".m3u8", true) || urlImpliesUnsupportedCodec(url)) continue
                 val gif = url.contains("/tweet_video/", true) ||
                     url.contains("/tweet_video_thumb/", true)
                 val video = gif || isMp4Url(url) || url.contains("/vid/", true)
@@ -86,7 +92,9 @@ object XMediaResolver {
                 RegexOption.IGNORE_CASE
             ).find(raw)?.groupValues?.get(1)
             val url = direct ?: thumbId?.let { "https://video.twimg.com/tweet_video/$it.mp4" }
-            if (url != null) add(XMediaCandidate(url, isGif = true, isVideo = true, mediaGroup = "fallback"))
+            if (url != null && !urlImpliesUnsupportedCodec(url)) {
+                add(XMediaCandidate(url, isGif = true, isVideo = true, mediaGroup = "fallback"))
+            }
         }
         return results.values.take(30)
     }
@@ -105,7 +113,7 @@ object XMediaResolver {
         val vxImage = type == "image"
         if (group.startsWith("vx-extended") &&
             type in setOf("video", "gif") && direct.isNotBlank() &&
-            isHttpVideoUrl(direct) && !direct.contains(".m3u8", true)) {
+            isHttpVideoUrl(direct) && !direct.contains(".m3u8", true) && !urlImpliesUnsupportedCodec(direct)) {
             return listOf(XMediaCandidate(
                 direct,
                 isGif = gif || direct.contains("/tweet_video/") || thumbnail.contains("tweet_video_thumb"),
@@ -126,8 +134,7 @@ object XMediaResolver {
                 val codec = format.optString("codec").lowercase()
                 val formatHint = format.optString("format").ifBlank { format.optString("content_type") }.lowercase()
                 val isMp4 = container == "mp4" || formatHint.contains("video/mp4") || isMp4Url(url)
-                val androidFriendly = codec.isBlank() || codec.contains("h264") ||
-                    codec.contains("avc1") || codec == "avc"
+                val androidFriendly = isAndroidFriendlyCodec(codec) && !urlImpliesUnsupportedCodec(url)
                 if (isHttpMediaUrl(url) && isMp4 && androidFriendly && !url.contains(".m3u8", true)) {
                     Triple(url, codecRank(codec), format.optInt("bitrate"))
                 } else null
@@ -139,9 +146,11 @@ object XMediaResolver {
             .mapNotNull { variants?.optJSONObject(it) }
             .mapNotNull { variant ->
                 val url = variant.optString("url")
-                if (variant.optString("content_type").equals("video/mp4", true) &&
-                    isHttpMediaUrl(url) && !url.contains(".m3u8", true)) {
-                    Triple(url, 2, variant.optInt("bitrate", variant.optInt("bit_rate")))
+                val codec = variant.optString("codec").lowercase()
+                val isMp4 = variant.optString("content_type").equals("video/mp4", true) || isMp4Url(url)
+                val androidFriendly = isAndroidFriendlyCodec(codec) && !urlImpliesUnsupportedCodec(url)
+                if (isHttpMediaUrl(url) && isMp4 && androidFriendly && !url.contains(".m3u8", true)) {
+                    Triple(url, codecRank(codec), variant.optInt("bitrate", variant.optInt("bit_rate")))
                 } else null
             }
 
@@ -162,30 +171,33 @@ object XMediaResolver {
             // prefer this actual transcode over reconstructing a URL from
             // the poster thumbnail's tweet_video_thumb identifier.
             if (urls.isEmpty() && gif && isHttpVideoUrl(transcode) &&
-                !transcode.contains(".m3u8", true)) {
+                !transcode.contains(".m3u8", true) && !urlImpliesUnsupportedCodec(transcode)) {
                 urls += transcode
             }
             if (urls.isEmpty() && isHttpVideoUrl(transcode) &&
-                (declaredFormat.contains("video/mp4") || isMp4Url(transcode))) {
+                (declaredFormat.contains("video/mp4") || isMp4Url(transcode)) && !urlImpliesUnsupportedCodec(transcode)) {
                 urls += transcode
             }
             if (urls.isEmpty() && isHttpVideoUrl(direct) &&
-                (declaredFormat.contains("video/mp4") || isMp4Url(direct))) {
+                (declaredFormat.contains("video/mp4") || isMp4Url(direct)) && !urlImpliesUnsupportedCodec(direct)) {
                 urls += direct
             }
             // A direct/default URL may use an unsupported codec (for example
             // AV1). Keep it only as a last-resort candidate when metadata did
             // not provide any compatible MP4 variants.
             if (urls.isEmpty()) {
-                if (isHttpMediaUrl(transcode) && isMp4Url(transcode) && !transcode.contains(".m3u8", true)) urls += transcode
-                if (isHttpMediaUrl(direct) && isMp4Url(direct) && !direct.contains(".m3u8", true)) urls += direct
+                if (isHttpMediaUrl(transcode) && isMp4Url(transcode) && !transcode.contains(".m3u8", true) && !urlImpliesUnsupportedCodec(transcode)) urls += transcode
+                if (isHttpMediaUrl(direct) && isMp4Url(direct) && !direct.contains(".m3u8", true) && !urlImpliesUnsupportedCodec(direct)) urls += direct
             }
             if (urls.isEmpty() && gif) {
                 val thumbId = Regex(
                     """tweet_video_thumb/([A-Za-z0-9_-]+)\.(?:jpg|jpeg|png)""",
                     RegexOption.IGNORE_CASE
                 ).find(thumbnail.ifBlank { direct })?.groupValues?.get(1)
-                if (thumbId != null) urls += "https://video.twimg.com/tweet_video/$thumbId.mp4"
+                if (thumbId != null) {
+                    val fallbackUrl = "https://video.twimg.com/tweet_video/$thumbId.mp4"
+                    if (!urlImpliesUnsupportedCodec(fallbackUrl)) urls += fallbackUrl
+                }
             }
             return urls.distinct().filter(::isHttpMediaUrl).map { url ->
                 XMediaCandidate(url, isGif = gif, isVideo = true, mediaGroup = group)
@@ -193,9 +205,22 @@ object XMediaResolver {
         }
 
         return if (type == "photo" || direct.isNotBlank()) {
-            listOfNotNull(direct.takeIf { isHttpMediaUrl(it) && !it.contains(".m3u8", true) }
+            listOfNotNull(direct.takeIf { isHttpMediaUrl(it) && !it.contains(".m3u8", true) && !urlImpliesUnsupportedCodec(it) }
                 ?.let { XMediaCandidate(it, isGif = false, isVideo = false, mediaGroup = group) })
         } else emptyList()
+    }
+
+    private fun isAndroidFriendlyCodec(codec: String): Boolean {
+        val lower = codec.lowercase()
+        if (lower.isBlank()) return true
+        return lower.contains("h264") || lower.contains("avc1") || lower.contains("avc") || lower.contains("mp4v")
+    }
+
+    private fun urlImpliesUnsupportedCodec(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("/av1/") || lower.contains("/av01/") ||
+            lower.contains("codec=av1") || lower.contains("codec=av01") ||
+            lower.contains("/hevc/") || lower.contains("/hvc1/") || lower.contains("/hev1/")
     }
 
     private fun codecRank(codec: String): Int = when {

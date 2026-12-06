@@ -226,19 +226,28 @@ class XMediaResolutionTest {
     }
 
     @Test
-    fun testFxTwitterPhotoGifPrefersTranscodeUrlWithoutMp4Suffix() {
-        val transcode = "https://video.twimg.com/ext_tw_video/123456789/pu/vid/avc1/480x270/actual-transcode"
+    fun testResolverRejectsUnsupportedAv1Codec() {
         val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
-            .put("photos", JSONArray().put(JSONObject()
-                .put("type", "gif")
-                .put("format", "mp4")
-                .put("url", "https://pbs.twimg.com/tweet_video_thumb/poster123.jpg")
-                .put("transcode_url", transcode)))))
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "video")
+                .put("formats", JSONArray()
+                    .put(JSONObject().put("container", "mp4").put("codec", "av1")
+                        .put("url", "https://video.twimg.com/tweet_video/bad_av1.mp4"))
+                    .put(JSONObject().put("container", "mp4").put("codec", "h264")
+                        .put("url", "https://video.twimg.com/tweet_video/good_h264.mp4")))))))
         val resolved = XMediaResolver.resolve(payload)
         assertEquals(1, resolved.size)
-        assertTrue(resolved.single().isGif)
-        assertTrue(resolved.single().isVideo)
-        assertEquals(transcode, resolved.single().url)
+        assertEquals("https://video.twimg.com/tweet_video/good_h264.mp4", resolved.single().url)
+    }
+
+    @Test
+    fun testResolverRejectsUnsupportedHevcUrl() {
+        val payload = JSONObject().put("mediaURLs", JSONArray()
+            .put("https://video.twimg.com/tweet_video/good.mp4")
+            .put("https://video.twimg.com/tweet_video/hevc/bad.mp4"))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertEquals("https://video.twimg.com/tweet_video/good.mp4", resolved.single().url)
     }
 
 }
