@@ -103,7 +103,8 @@ object XMediaResolver {
             direct.contains("/tweet_video/") ||
             thumbnail.contains("tweet_video_thumb")
         val vxImage = type == "image"
-        if (type in setOf("video", "gif") && direct.isNotBlank() &&
+        if (group.startsWith("vx-extended") &&
+            type in setOf("video", "gif") && direct.isNotBlank() &&
             isHttpVideoUrl(direct) && !direct.contains(".m3u8", true)) {
             return listOf(XMediaCandidate(
                 direct,
