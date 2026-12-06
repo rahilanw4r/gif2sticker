@@ -54,6 +54,25 @@ object XMediaResolver {
         }
         addArray(status.optJSONArray("media"), "flat-media")
 
+        // VXTwitter exposes media in a separate, flat media_extended array.
+        // This is a useful independent fallback when FxTwitter's response
+        // does not expose a usable GIF transcode.
+        addArray(payload.optJSONArray("media_extended"), "vx-extended")
+
+        // Some VXTwitter responses only include mediaURLs. Keep only known
+        // X media hosts and classify tweet_video paths as animated GIFs.
+        val vxUrls = payload.optJSONArray("mediaURLs")
+        if (vxUrls != null) {
+            for (index in 0 until vxUrls.length()) {
+                val url = vxUrls.optString(index)
+                if (!isHttpMediaUrl(url) || url.contains(".m3u8", true)) continue
+                val gif = url.contains("/tweet_video/", true) ||
+                    url.contains("/tweet_video_thumb/", true)
+                val video = gif || isMp4Url(url) || url.contains("/vid/", true)
+                add(XMediaCandidate(url, isGif = gif, isVideo = video, mediaGroup = "vx-url-$index"))
+            }
+        }
+
         // Last-resort reconstruction for the conventional tweet_video path.
         // This is attempted only when structured media metadata gave no URL.
         if (results.isEmpty()) {
@@ -83,6 +102,19 @@ object XMediaResolver {
         val gif = type in setOf("gif", "animated_gif") ||
             direct.contains("/tweet_video/") ||
             thumbnail.contains("tweet_video_thumb")
+        val vxImage = type == "image"
+        if (type in setOf("video", "gif") && direct.isNotBlank() &&
+            isHttpVideoUrl(direct) && !direct.contains(".m3u8", true)) {
+            return listOf(XMediaCandidate(
+                direct,
+                isGif = gif || direct.contains("/tweet_video/") || thumbnail.contains("tweet_video_thumb"),
+                isVideo = true,
+                mediaGroup = group
+            ))
+        }
+        if (vxImage && direct.isNotBlank() && isHttpMediaUrl(direct)) {
+            return listOf(XMediaCandidate(direct, isGif = false, isVideo = false, mediaGroup = group))
+        }
 
         val formats = entry.optJSONArray("formats")
         val fxVariants = (0 until (formats?.length() ?: 0))
