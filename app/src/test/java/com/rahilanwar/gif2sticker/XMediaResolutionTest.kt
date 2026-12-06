@@ -225,4 +225,20 @@ class XMediaResolutionTest {
         assertTrue(resolved.any { !it.isGif && !it.isVideo })
     }
 
+    @Test
+    fun testFxTwitterPhotoGifPrefersTranscodeUrlWithoutMp4Suffix() {
+        val transcode = "https://video.twimg.com/ext_tw_video/123456789/pu/vid/avc1/480x270/actual-transcode"
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("photos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("format", "mp4")
+                .put("url", "https://pbs.twimg.com/tweet_video_thumb/poster123.jpg")
+                .put("transcode_url", transcode)))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertTrue(resolved.single().isVideo)
+        assertEquals(transcode, resolved.single().url)
+    }
+
 }
