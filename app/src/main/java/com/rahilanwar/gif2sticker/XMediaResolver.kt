@@ -76,6 +76,7 @@ object XMediaResolver {
         val type = entry.optString("type").lowercase()
         val direct = entry.optString("url")
         val transcode = entry.optString("transcode_url")
+        val declaredFormat = entry.optString("format").lowercase()
         val thumbnail = entry.optString("thumbnail_url")
             .ifBlank { entry.optString("media_url_https") }
             .ifBlank { entry.optString("preview_image_url") }
@@ -90,7 +91,8 @@ object XMediaResolver {
                 val url = format.optString("url")
                 val container = format.optString("container").lowercase()
                 val codec = format.optString("codec").lowercase()
-                val isMp4 = container == "mp4" || isMp4Url(url)
+                val formatHint = format.optString("format").ifBlank { format.optString("content_type") }.lowercase()
+                val isMp4 = container == "mp4" || formatHint.contains("video/mp4") || isMp4Url(url)
                 val androidFriendly = codec.isBlank() || codec.contains("h264") ||
                     codec.contains("avc1") || codec == "avc"
                 if (isHttpMediaUrl(url) && isMp4 && androidFriendly && !url.contains(".m3u8", true)) {
@@ -117,6 +119,17 @@ object XMediaResolver {
         if (gif || type == "video" || direct.contains("/vid/") ||
             isMp4Url(direct) || isMp4Url(transcode) || variantsFound.isNotEmpty()) {
             val urls = variantsFound.map { it.first }.toMutableList()
+            // FxTwitter can expose GIF transcoding URLs under photos as well
+            // as videos. In that shape the URL may omit the .mp4 suffix, so
+            // use the declared video/mp4 format plus the trusted video CDN.
+            if (urls.isEmpty() && isHttpVideoUrl(transcode) &&
+                (declaredFormat.contains("video/mp4") || isMp4Url(transcode))) {
+                urls += transcode
+            }
+            if (urls.isEmpty() && isHttpVideoUrl(direct) &&
+                (declaredFormat.contains("video/mp4") || isMp4Url(direct))) {
+                urls += direct
+            }
             // A direct/default URL may use an unsupported codec (for example
             // AV1). Keep it only as a last-resort candidate when metadata did
             // not provide any compatible MP4 variants.
@@ -148,10 +161,12 @@ object XMediaResolver {
         else -> 0
     }
 
-    private fun isHttpMediaUrl(url: String): Boolean =
+    private fun isHttpVideoUrl(url: String): Boolean =
         url.startsWith("https://video.twimg.com/", true) ||
-            url.startsWith("https://video-s.twimg.com/", true) ||
-            url.startsWith("https://pbs.twimg.com/", true)
+            url.startsWith("https://video-s.twimg.com/", true)
+
+    private fun isHttpMediaUrl(url: String): Boolean =
+        isHttpVideoUrl(url) || url.startsWith("https://pbs.twimg.com/", true)
 
     private fun isMp4Url(url: String) = url.substringBefore('?').endsWith(".mp4", true)
 }
