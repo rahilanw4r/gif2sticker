@@ -14,7 +14,6 @@ import android.media.MediaFormat
 import android.media.MediaCodec
 import android.media.MediaCodec.BufferInfo
 import android.media.Image
-import java.nio.ByteOrder
 import android.net.Uri
 import android.os.Build
 import pl.droidsonroids.gif.GifDrawable
@@ -26,7 +25,7 @@ import com.aureusapps.android.webpandroid.encoder.WebPPreset
 import java.io.File
 
 /**
- * Bounded-work animated WebP conversion. Decode once, then make at most three encode attempts.
+ * Bounded-work animated WebP conversion. Decode once, then use a fixed quality fallback ladder.
  */
 object AnimatedStickerEngine {
     private const val SIZE = 512
@@ -76,8 +75,7 @@ object AnimatedStickerEngine {
         var lastSize = 0L
         var lastError: Throwable? = null
         try {
-            // Encode with progressive quality tiers: 68f, 54f, 40f, 28f.
-            // Bounded passes keep frame timing fixed and guarantee fitting 500 KB.
+            // Bounded quality passes keep frame timing fixed while trying to meet the 500 KB limit.
             for (quality in listOf(78f, 68f, 58f, 48f, 38f, 28f, 20f, 14f)) {
                 output.delete()
                 try {
@@ -320,9 +318,9 @@ object AnimatedStickerEngine {
 
     private fun decodeVideoFrames(file: File, durationMs: Int): List<TimedFrame> {
         val retrieverFailure: Throwable
+        val frames = ArrayList<TimedFrame>()
         try {
             val retriever = MediaMetadataRetriever()
-            val frames = ArrayList<TimedFrame>()
             try {
                 retriever.setDataSource(file.absolutePath)
                 val count = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
@@ -349,6 +347,7 @@ object AnimatedStickerEngine {
                 throw IllegalArgumentException("Android retriever returned fewer than two frames.")
             } finally { retriever.release() }
         } catch (error: Throwable) {
+            frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             retrieverFailure = error
         }
 
@@ -395,7 +394,8 @@ object AnimatedStickerEngine {
             var inputEnded = false
             var outputEnded = false
             var nextTargetUs = 0L
-            val intervalUs = (durationMs.toLong() * 1_000L / MAX_FRAMES).coerceAtLeast(1L)
+            val targetFrameCount = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
+            val intervalUs = (durationMs.toLong() * 1_000L / (targetFrameCount - 1)).coerceAtLeast(1L)
             var iterations = 0
             while (!outputEnded && iterations++ < 200_000) {
                 if (!inputEnded) {
