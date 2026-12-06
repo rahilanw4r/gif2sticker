@@ -184,4 +184,45 @@ class XMediaResolutionTest {
         assertTrue(XMediaResolver.resolve(payload).isEmpty())
     }
 
+    @Test
+    fun testVxTwitterMediaExtendedResolvesGifMp4() {
+        val payload = JSONObject()
+            .put("media_extended", JSONArray().put(JSONObject()
+                .put("type", "video")
+                .put("url", "https://video.twimg.com/tweet_video/vxgif123.mp4")
+                .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/vxgif123.jpg")
+                .put("duration_millis", 0)))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertTrue(resolved.single().isVideo)
+        assertEquals("https://video.twimg.com/tweet_video/vxgif123.mp4", resolved.single().url)
+    }
+
+    @Test
+    fun testVxTwitterMediaUrlsResolvesGifWithoutExtendedMetadata() {
+        val payload = JSONObject().put("mediaURLs", JSONArray()
+            .put("https://video.twimg.com/tweet_video/vxgif456.mp4"))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(1, resolved.size)
+        assertTrue(resolved.single().isGif)
+        assertTrue(resolved.single().isVideo)
+        assertEquals("https://video.twimg.com/tweet_video/vxgif456.mp4", resolved.single().url)
+    }
+
+    @Test
+    fun testVxTwitterMixedMediaDoesNotTreatPhotosAsVideo() {
+        val payload = JSONObject()
+            .put("media_extended", JSONArray()
+                .put(JSONObject().put("type", "video")
+                    .put("url", "https://video.twimg.com/tweet_video/vxgif789.mp4")
+                    .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/vxgif789.jpg"))
+                .put(JSONObject().put("type", "image")
+                    .put("url", "https://pbs.twimg.com/media/vxphoto.jpg")))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(2, resolved.size)
+        assertTrue(resolved.any { it.isGif && it.isVideo })
+        assertTrue(resolved.any { !it.isGif && !it.isVideo })
+    }
+
 }
