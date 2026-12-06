@@ -350,9 +350,10 @@ class MainActivity : ComponentActivity() {
                 "video/webm" -> "webm"
                 else -> "mp4"
             }
-            target = File(temp.parentFile, "x_${id}_${mediaIndex}_${System.nanoTime()}.$actualExt")
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
+            val targetFile = File(temp.parentFile, "x_${id}_${mediaIndex}_${System.nanoTime()}.$actualExt")
+            target = targetFile
+            if (!temp.renameTo(targetFile)) {
+                temp.copyTo(targetFile, overwrite = true)
                 temp.delete()
             }
             val displayName = when {
@@ -360,7 +361,7 @@ class MainActivity : ComponentActivity() {
                 candidate.isVideo -> "X video $id ${mediaIndex + 1}"
                 else -> "X photo $id ${mediaIndex + 1}"
             }
-            val item = MediaItem(displayName, target.absolutePath, finalMime, target.length())
+            val item = MediaItem(displayName, targetFile.absolutePath, finalMime, targetFile.length())
             withContext(Dispatchers.Main) { saveMedia(loadMedia().reversed() + item) }
             return item
         } catch (error: Exception) {
