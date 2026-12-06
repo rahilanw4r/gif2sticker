@@ -527,9 +527,25 @@ class MainActivity : ComponentActivity() {
                         output += "${"  ".repeat(depth)}$type(invalid-size:$boxSize)"
                         break
                     }
-                    output += "${"  ".repeat(depth)}$type:$boxSize"
                     val payloadStart = position + headerSize
                     val boxEnd = position + boxSize
+                    val detail = when (type) {
+                        "hdlr" -> runCatching {
+                            raf.seek(payloadStart + 8L)
+                            val handler = ByteArray(4)
+                            raf.readFully(handler)
+                            " handler=" + String(handler, Charsets.US_ASCII)
+                        }.getOrDefault(" handler=unreadable")
+                        "stsd" -> runCatching {
+                            raf.seek(payloadStart + 8L)
+                            val entrySize = raf.readInt().toLong() and 0xffffffffL
+                            val entryType = ByteArray(4)
+                            raf.readFully(entryType)
+                            " sampleEntry=" + String(entryType, Charsets.US_ASCII) + " size=" + entrySize
+                        }.getOrDefault(" sampleEntry=unreadable")
+                        else -> ""
+                    }
+                    output += "  ".repeat(depth) + type + ":" + boxSize + detail
                     if (type in containerTypes) {
                         // FullBox containers have a version/flags prefix before children.
                         val childStart = if (type in setOf("meta")) payloadStart + 4L else payloadStart
