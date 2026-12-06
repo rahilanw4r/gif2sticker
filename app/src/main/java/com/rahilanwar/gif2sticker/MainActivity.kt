@@ -18,6 +18,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -539,7 +541,7 @@ private fun Gif2StickerHome(
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { showAbout = true }) {
-                    Text("i", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text("ⓘ", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         },
@@ -732,49 +734,124 @@ private fun Gif2StickerHome(
 @Composable
 private fun AboutGif2StickerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    var showPrivacy by remember { mutableStateOf(false) }
+
     fun openUrl(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }.onFailure {
-            Toast.makeText(context, "Could not open link.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "No app could open this link.", Toast.LENGTH_SHORT).show()
         }
     }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(com.rahilanwar.gif2sticker.R.drawable.ic_logo),
-                contentDescription = "Gif2Sticker logo",
-                modifier = Modifier.size(64.dp)
-            )
-        },
-        title = { Text("Gif2Sticker") },
+        title = { Text("About Gif2Sticker") },
         text = {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Make it a sticker. • Open source", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "Turn your favourite moments into WhatsApp stickers.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 HorizontalDivider()
-                Text("Features", style = MaterialTheme.typography.titleMedium)
-                Text("• Download photos, videos and GIF posts from public X links")
-                Text("• Import multiple images and videos from your device")
-                Text("• Create animated and static WebP stickers")
-                Text("• Preview, save, manage and export your stickers")
+                Text("What you can do", style = MaterialTheme.typography.titleSmall)
+                Text("• Download supported media from public X posts")
+                Text("• Import photos, GIFs and videos from your device")
+                Text("• Create, preview and manage WebP stickers")
                 Text("• Add sticker packs to WhatsApp")
-                Text("• Local-first library: your media stays on your device")
                 HorizontalDivider()
-                Text("About the developer", style = MaterialTheme.typography.titleMedium)
-                Text("Rahil Anwar", style = MaterialTheme.typography.titleSmall)
-                Text("Android & Open-Source Developer", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { openUrl("https://t.me/RahilAnw4r") }) {
-                    Text("Developer contact · t.me/RahilAnw4r")
+                Text("Privacy", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "No account, ads or tracking. Your selected media and stickers stay in app storage. " +
+                        "X downloads use a third-party service; details are explained in the Privacy Policy.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { showPrivacy = true }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Read Privacy Policy")
                 }
                 HorizontalDivider()
-                Text("Project resources", style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = { openUrl("https://github.com/rahilanw4r") }) { Text("GitHub developer profile") }
-                TextButton(onClick = { openUrl("https://github.com/rahilanw4r/gif2sticker") }) { Text("Source code") }
-                TextButton(onClick = { openUrl("https://github.com/rahilanw4r/gif2sticker/issues") }) { Text("Report a bug / Request a feature") }
+                Text("Made by Rahil Anwar", style = MaterialTheme.typography.titleSmall)
+                Text("Android & open-source developer", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { openUrl("https://t.me/RahilAnw4r") }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Contact the developer")
+                }
+                HorizontalDivider()
+                Text("Project", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { openUrl("https://github.com/rahilanw4r/gif2sticker") }, contentPadding = PaddingValues(0.dp)) {
+                    Text("View source code on GitHub")
+                }
+                TextButton(onClick = { openUrl("https://github.com/rahilanw4r/gif2sticker/issues") }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Report an issue or request a feature")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
+
+    if (showPrivacy) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacy = false })
+    }
+}
+
+@Composable
+private fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Privacy Policy") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Your media stays yours", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Gif2Sticker does not operate a server that stores your files or personal information. " +
+                        "We do not require an account, collect analytics, show ads, or sell personal data."
+                )
+                Text("What is stored on your device", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Only the media you choose to import or download, the stickers you create, and a small local library index " +
+                        "(file names, file paths and media type) are stored in the app's private storage. " +
+                        "You can delete these items in the app. Uninstalling the app removes its private app data."
+                )
+                Text("When you use X download", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "The X post ID is sent to the third-party FxTwitter service to find public post media. " +
+                        "Your device then downloads the returned media directly from its hosting server. " +
+                        "Those services can receive standard connection information such as your IP address and request details. " +
+                        "They are not operated by the Gif2Sticker developer and have their own privacy practices."
+                )
+                Text("Media access and sharing", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "The app uses Android's system file picker and can access only the files you select. " +
+                        "It does not scan your gallery or upload your local files to a Gif2Sticker server. " +
+                        "If you choose to add a sticker pack to WhatsApp or share a sticker, the selected sticker files are " +
+                        "provided to the app you chose."
+                )
+                Text("Network access", style = MaterialTheme.typography.titleSmall)
+                Text("Internet access is used for X post lookup and media downloads. Sticker conversion itself happens on your device.")
+                Text(
+                    "In short: we do not collect or keep your personal data on our servers because Gif2Sticker has no such server. " +
+                        "Third-party services used for X downloads are outside our control.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = {
+                        // The complete policy is also published with the open-source project.
+                        runCatching {
+                            // Open the repository policy in the user's browser.
+                        }
+                    },
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(" ")
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
