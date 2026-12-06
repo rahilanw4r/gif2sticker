@@ -1,26 +1,50 @@
-# Privacy
+# Privacy Policy
 
-Gif2Sticker is designed for local media processing.
+**Last updated: 7 December 2026**
 
-## Local files
-- Imported media and converted stickers are stored in the app's private internal storage.
-- The app does not require an account.
-- The app does not include advertising or analytics SDKs.
-- Local media is not uploaded to a Gif2Sticker-operated server.
+Gif2Sticker is a local-first Android app. It does not require an account and does not operate a backend server that collects or stores users' personal information or media.
 
-## X post downloader
-When you paste an X post URL:
-- The post ID is requested from the public FxTwitter API at `api.fxtwitter.com`.
-- The app downloads the media URL returned by that service directly to your device.
-- The third-party API and media host receive the network request and may process standard connection metadata such as IP address and user-agent.
-- The app currently downloads the first media item it can resolve from the post.
+## Information stored on your device
 
-FxTwitter is a third-party service and is not operated by Gif2Sticker. Its availability, policies, and API behavior may change. Do not use the downloader to violate copyright, privacy, or platform terms.
+The app stores only what is needed to provide its features:
+- Media files that you explicitly import or download.
+- Sticker files that you create.
+- A local library index containing file names, file paths and media types.
 
-## Permissions
-- Internet: required only for public X post lookup and media download.
-- Media access: the Android system picker grants access only to media the user selects.
+These items are stored in the app's private storage. You can delete individual media files and stickers in the app. Uninstalling Gif2Sticker removes its private app data.
+
+## X post downloads and third parties
+
+If you use the X downloader:
+- The X post ID from the link you submit is sent to the third-party FxTwitter API at `api.fxtwitter.com` to resolve publicly accessible media.
+- Your device downloads the media from the media host returned by that service.
+- FxTwitter and the media host may receive standard connection data, including your IP address, request details and user-agent.
+- These services are not operated by the Gif2Sticker developer. Their own privacy policies and practices apply.
+
+Gif2Sticker does not receive or store this information on a developer-operated server. X downloading is optional; importing and converting local files does not require this service.
+
+## Media access and sharing
+
+Gif2Sticker uses Android's system file picker. It can access only the files you select; it does not scan your gallery or request broad storage access.
+
+The app does not upload your imported media or created stickers to a Gif2Sticker server. If you explicitly choose to share a sticker or add a sticker pack to WhatsApp, Android provides the selected sticker file to the app you chose.
+
+## Analytics, advertising and accounts
+
+Gif2Sticker does not include an account system, advertising SDK or analytics SDK. It does not sell personal information.
+
+## Permissions and network use
+
+The app requests Internet access for X post lookup and media downloads. Media conversion and sticker generation are performed locally on your device.
 
 ## Data deletion
-Delete imported items or stickers in the app to remove their local files. Uninstalling the app removes its private app data.
 
+Delete media and stickers from their respective screens in the app. Uninstalling the app removes its private app data. Network requests already received by third-party services are subject to those services' own retention policies.
+
+## Contact
+
+For privacy questions, contact the developer through [Telegram](https://t.me/RahilAnw4r) or report an issue in the [GitHub repository](https://github.com/rahilanw4r/gif2sticker/issues).
+
+---
+
+Gif2Sticker is open-source. You can review its implementation at [github.com/rahilanw4r/gif2sticker](https://github.com/rahilanw4r/gif2sticker).
