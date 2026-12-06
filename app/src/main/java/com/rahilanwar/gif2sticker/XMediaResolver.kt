@@ -155,6 +155,16 @@ object XMediaResolver {
             // FxTwitter can expose GIF transcoding URLs under photos as well
             // as videos. In that shape the URL may omit the .mp4 suffix, so
             // use the declared video/mp4 format plus the trusted video CDN.
+            // FxTwitter's documented Photo shape can mark an attachment
+            // as type="gif" while its transcode_url has no .mp4 suffix and
+            // format is only a short label (for example "mp4"). For GIFs,
+            // the trusted video.twimg.com host is the authoritative signal:
+            // prefer this actual transcode over reconstructing a URL from
+            // the poster thumbnail's tweet_video_thumb identifier.
+            if (urls.isEmpty() && gif && isHttpVideoUrl(transcode) &&
+                !transcode.contains(".m3u8", true)) {
+                urls += transcode
+            }
             if (urls.isEmpty() && isHttpVideoUrl(transcode) &&
                 (declaredFormat.contains("video/mp4") || isMp4Url(transcode))) {
                 urls += transcode
