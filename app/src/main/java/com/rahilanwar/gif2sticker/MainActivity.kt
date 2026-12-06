@@ -391,6 +391,41 @@ class MainActivity : ComponentActivity() {
         }
         startActivity(Intent.createChooser(intent, "Share sticker"))
     }
+
+    /**
+     * Passes the original video (including its audio track) to WhatsApp.
+     * WhatsApp's own Sound Sticker editor is account/rollout gated and has no
+     * public third-party creation API, so the user completes sticker creation there.
+     */
+    private fun shareVideoForSoundSticker(item: MediaItem) {
+        val source = File(item.path)
+        if (!source.isFile || !item.mimeType.startsWith("video/")) {
+            Toast.makeText(this, "Choose a video file to preserve its audio.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", source)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = item.mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setPackage("com.whatsapp")
+        }
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                type = item.mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                startActivity(Intent.createChooser(fallback, "Open video with WhatsApp"))
+            } catch (fallbackError: Exception) {
+                Toast.makeText(this, "WhatsApp could not open this video.", Toast.LENGTH_LONG).show()
+                android.util.Log.e("Gif2Sticker", "Video handoff failed", fallbackError)
+            }
+        }
+    }
 }
 
 @Composable
@@ -527,6 +562,12 @@ private fun Gif2StickerHome(
                                         busy = false
                                     }
                                 }) { Text("Make sticker") }
+                                if (item.mimeType.startsWith("video/")) {
+                                    TextButton(enabled = !busy, onClick = {
+                                        shareVideoForSoundSticker(item)
+                                        message = "Original video shared to WhatsApp. Use Create sticker and the sound option there if available."
+                                    }) { Text("Sound") }
+                                }
                                 IconButton(onClick = { deleteMedia(item); media.remove(item) }) { Icon(Icons.Default.Delete, "Delete source") }
                             }
                         }
