@@ -397,7 +397,7 @@ object AnimatedStickerEngine {
             val targetFrameCount = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
             val intervalUs = (durationMs.toLong() * 1_000L / (targetFrameCount - 1)).coerceAtLeast(1L)
             var iterations = 0
-            while (!outputEnded && iterations++ < 200_000) {
+            while (!outputEnded && frames.size < targetFrameCount && iterations++ < 200_000) {
                 if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
