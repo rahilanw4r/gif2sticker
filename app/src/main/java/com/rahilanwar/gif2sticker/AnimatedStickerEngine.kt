@@ -76,7 +76,7 @@ object AnimatedStickerEngine {
         var lastError: Throwable? = null
         try {
             // Bounded quality passes keep frame timing fixed while trying to meet the 500 KB limit.
-            for (quality in listOf(78f, 68f, 58f, 48f, 38f, 28f, 20f, 14f)) {
+            for (quality in listOf(64f, 48f, 32f, 20f)) {
                 output.delete()
                 try {
                     encodeFrames(context, frames, duration, quality, output)
@@ -86,6 +86,7 @@ object AnimatedStickerEngine {
                     lastError = IllegalArgumentException("Animated WebP is larger than 500 KB.")
                 } catch (error: Exception) {
                     lastError = error
+                    break
                 }
             }
         } finally {
@@ -111,7 +112,7 @@ object AnimatedStickerEngine {
             width = SIZE,
             height = SIZE,
             options = WebPAnimEncoderOptions(
-                minimizeSize = false,
+                minimizeSize = true,
                 allowMixed = true,
                 animParams = WebPMuxAnimParams(backgroundColor = Color.TRANSPARENT, loopCount = 0)
             )
@@ -121,7 +122,7 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 6,
+                    method = 3,
                     alphaQuality = 100,
                     exact = true,
                     threadLevel = 1
@@ -179,7 +180,7 @@ object AnimatedStickerEngine {
                         extractor.selectTrack(index)
                         var lastSampleUs = 0L
                         var samples = 0
-                        while (extractor.sampleTime >= 0L && samples < 100_000) {
+                        while (extractor.sampleTime >= 0L && samples < 2_000 && lastSampleUs < MAX_DURATION_MS * 1_000L) {
                             lastSampleUs = extractor.sampleTime
                             samples++
                             if (!extractor.advance()) break
