@@ -438,6 +438,7 @@ private fun Gif2StickerHome(
     deleteMedia: (MediaItem) -> Unit,
     deleteSticker: (StickerItem) -> Unit,
     shareSticker: (StickerItem) -> Unit,
+    shareVideoForSoundSticker: (MediaItem) -> Unit,
     addToWhatsApp: (Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(0) }
