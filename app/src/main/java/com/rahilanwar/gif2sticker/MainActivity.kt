@@ -690,10 +690,6 @@ private fun Gif2StickerHome(
                             Text("Sticker community", style = MaterialTheme.typography.titleSmall)
                             Text("Join our WhatsApp channel for sticker updates and packs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(onClick = {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L"))) }
-                                .onFailure { Toast.makeText(context, "Could not open WhatsApp channel.", Toast.LENGTH_SHORT).show() }
-                        }) { Text("Join") }
                     }
                 }
                 if (stickers.isEmpty()) {
