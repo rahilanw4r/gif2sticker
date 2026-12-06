@@ -155,8 +155,6 @@ class XMediaResolutionTest {
     }
 
     @Test
-
-    @Test
     fun testResolverKeepsFallbackMp4VariantsForSameAttachment() {
         val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
             .put("videos", JSONArray().put(JSONObject()
