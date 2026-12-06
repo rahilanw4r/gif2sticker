@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.widget.ImageView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -291,6 +293,13 @@ class MainActivity : ComponentActivity() {
             if ((candidate.isGif || candidate.isVideo) && finalMime !in setOf("video/mp4", "video/webm")) {
                 error("X returned ${finalMime}, but this post requires a playable MP4/WebM video.")
             }
+            // An MP4 ftyp header alone does not prove that the file contains
+            // playable video. X/CDN error or placeholder responses can still
+            // pass signature detection while exposing zero tracks. Validate
+            // the actual container before adding it to the user's library.
+            if (candidate.isGif || candidate.isVideo) {
+                validateDownloadedVideo(temp)
+            }
             val actualExt = when (finalMime) {
                 "image/gif" -> "gif"
                 "image/webp" -> "webp"
@@ -317,6 +326,42 @@ class MainActivity : ComponentActivity() {
             throw error
         } finally {
             connection.disconnect()
+        }
+    }
+
+    private fun validateDownloadedVideo(file: File) {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            var videoTrack = -1
+            var videoMime = ""
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("video/")) {
+                    videoTrack = index
+                    videoMime = mime
+                    break
+                }
+            }
+            require(videoTrack >= 0) {
+                "X returned an MP4-shaped file (${file.length()} bytes), but it contains no video track. The media URL returned an invalid response; no broken item was saved. Try again or send the X post link for diagnosis."
+            }
+            extractor.selectTrack(videoTrack)
+            val sample = java.nio.ByteBuffer.allocate(64 * 1024)
+            val sampleSize = extractor.readSampleData(sample, 0)
+            require(sampleSize > 0) {
+                "X returned a video container with a $videoMime track but no video frames. No broken item was saved."
+            }
+        } catch (error: IllegalArgumentException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalArgumentException(
+                "The downloaded X file is not a readable video container (${file.length()} bytes): ${error.message ?: error.javaClass.simpleName}. No broken item was saved.",
+                error
+            )
+        } finally {
+            extractor.release()
         }
     }
 
