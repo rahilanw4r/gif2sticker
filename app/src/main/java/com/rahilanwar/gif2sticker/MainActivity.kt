@@ -150,8 +150,20 @@ class MainActivity : ComponentActivity() {
             }
         val target = File(File(filesDir, "media").apply { mkdirs() }, "source_${System.nanoTime()}.$ext")
         try {
-            contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use(input::copyTo) }
-                ?: error("Could not read this file.")
+            contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        require(total <= MAX_DOWNLOAD_BYTES) { "Media exceeds the 100 MB import limit." }
+                        output.write(buffer, 0, read)
+                    }
+                }
+            } ?: error("Could not read this file.")
+            require(target.length() > 0L) { "The selected file is empty." }
             // Providers sometimes report GIFs as application/octet-stream. Detect
             // the file signature as a final fallback instead of rejecting them.
             val detectedMime = detectMediaMime(target)
@@ -225,7 +237,19 @@ class MainActivity : ComponentActivity() {
                 val code = connection.responseCode
                 val contentType = connection.contentType?.substringBefore(';')?.lowercase().orEmpty()
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val body = stream?.bufferedReader()?.use { reader ->
+                    val result = StringBuilder()
+                    val buffer = CharArray(8 * 1024)
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        require(result.length + count <= 2 * 1024 * 1024) {
+                            "X lookup response is unexpectedly large. Try again later."
+                        }
+                        result.append(buffer, 0, count)
+                    }
+                    result.toString()
+                }.orEmpty()
                 connection.disconnect()
                 if (code in 200..299 && body.isNotBlank()) {
                     if (!contentType.contains("json") && !body.trimStart().startsWith("{")) {
@@ -256,6 +280,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun downloadMediaFile(id: String, candidate: XMediaCandidate, mediaIndex: Int): MediaItem {
         val temp = File(File(filesDir, "media").apply { mkdirs() }, "x_${id}_${mediaIndex}_${System.nanoTime()}.download")
+        var target: File? = null
         val connection = (URL(candidate.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 45_000
@@ -325,7 +350,7 @@ class MainActivity : ComponentActivity() {
                 "video/webm" -> "webm"
                 else -> "mp4"
             }
-            val target = File(temp.parentFile, "x_${id}_${mediaIndex}_${System.nanoTime()}.$actualExt")
+            target = File(temp.parentFile, "x_${id}_${mediaIndex}_${System.nanoTime()}.$actualExt")
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
                 temp.delete()
@@ -340,6 +365,7 @@ class MainActivity : ComponentActivity() {
             return item
         } catch (error: Exception) {
             temp.delete()
+            target?.delete()
             throw error
         } finally {
             connection.disconnect()
@@ -488,10 +514,13 @@ private fun Gif2StickerHome(
     LaunchedEffect(Unit) { media.addAll(loadMedia()); stickers.addAll(loadStickers()) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
-            val imported = importMedia(uris)
-            media.clear()
-            media.addAll(loadMedia())
-            message = "Imported ${imported.size} file(s). Select Convert all to create stickers."
+            runCatching { importMedia(uris) }
+                .onSuccess { imported ->
+                    media.clear()
+                    media.addAll(loadMedia())
+                    message = "Imported ${imported.size} file(s). Select Convert all to create stickers."
+                }
+                .onFailure { message = it.message ?: "Import failed." }
         }
     }
 
