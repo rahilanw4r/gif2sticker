@@ -520,5 +520,48 @@ object StudioIcons {
             }
         }.build()
     }
+
+    val Sun: ImageVector by lazy {
+        ImageVector.Builder("Sun", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 16f)
+                arcTo(4f, 4f, 0f, true, false, 12f, 8f)
+                arcTo(4f, 4f, 0f, true, false, 12f, 16f)
+                close()
+                moveTo(12f, 2.5f); lineTo(12f, 4.5f)
+                moveTo(12f, 19.5f); lineTo(12f, 21.5f)
+                moveTo(4.9f, 4.9f); lineTo(6.3f, 6.3f)
+                moveTo(17.7f, 17.7f); lineTo(19.1f, 19.1f)
+                moveTo(2.5f, 12f); lineTo(4.5f, 12f)
+                moveTo(19.5f, 12f); lineTo(21.5f, 12f)
+                moveTo(4.9f, 19.1f); lineTo(6.3f, 17.7f)
+                moveTo(17.7f, 6.3f); lineTo(19.1f, 4.9f)
+            }
+        }.build()
+    }
+
+    val Moon: ImageVector by lazy {
+        ImageVector.Builder("Moon", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(20.5f, 14.5f)
+                arcTo(8.5f, 8.5f, 0f, true, true, 9.5f, 3.5f)
+                arcTo(6.5f, 6.5f, 0f, false, false, 20.5f, 14.5f)
+                close()
+            }
+        }.build()
+    }
 }
+
 

@@ -37,7 +37,6 @@ jobs:
           VERSION="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)"
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk "dist/Gif2Sticker-v${VERSION}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/Gif2Sticker-latest.apk"
           sha256sum "dist/Gif2Sticker-v${VERSION}.apk" > "dist/Gif2Sticker-v${VERSION}.apk.sha256"
       - uses: actions/upload-artifact@v4
         with:
@@ -68,6 +67,10 @@ jobs:
           git tag -f latest HEAD
           git push origin latest --force
           if gh release view latest >/dev/null 2>&1; then
+            # Remove any previously uploaded APK assets so only the single current APK remains.
+            gh release view latest --json assets --jq '.assets[].name' | grep -E '\.apk(\.sha256)?$' | while read -r asset; do
+              gh release delete-asset latest "$asset" --yes || true
+            done
             gh release edit latest \
               --title "Gif2Sticker v${VERSION}" \
               --notes "Latest installable APK built from \`main\` (\`${COMMIT_SHORT}\`)." \

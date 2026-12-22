@@ -12,6 +12,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -85,12 +87,35 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            Gif2StickerTheme {
+            var darkTheme by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(libraryStore.isDarkTheme())
+            }
+            androidx.compose.runtime.SideEffect {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
+            Gif2StickerTheme(darkTheme = darkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = StudioColors.Canvas
                 ) {
                     Gif2StickerApp(
+                        darkTheme = darkTheme,
+                        onToggleTheme = {
+                            val next = !darkTheme
+                            darkTheme = next
+                            libraryStore.setDarkTheme(next)
+                        },
                         loadMedia = libraryStore::loadMedia,
                         loadStickers = libraryStore::loadStickers,
                         importMedia = ::copyImportedMedia,
@@ -184,16 +209,29 @@ class MainActivity : ComponentActivity() {
         val output = File(File(filesDir, "stickers").apply { mkdirs() }, "sticker_${System.nanoTime()}.webp")
         val source = File(item.path)
         val animated = item.isAnimatedSource
-        if (animated) {
-            AnimatedStickerEngine.encode(this@MainActivity, source, item.mimeType, output, options, onProgress)
-        } else {
-            onProgress(0.4f, "Encoding static WebP…")
-            AnimatedStickerEngine.encodeStatic(source, output, options.framing)
-            onProgress(1f, "Done")
+        try {
+            if (animated) {
+                AnimatedStickerEngine.encode(
+                    context = this@MainActivity,
+                    source = source,
+                    mime = item.mimeType,
+                    output = output,
+                    options = options,
+                    isCancelled = { !coroutineContext[kotlinx.coroutines.Job]!!.isActive },
+                    onProgress = onProgress
+                )
+            } else {
+                onProgress(0.4f, "Encoding static WebP…")
+                AnimatedStickerEngine.encodeStatic(source, output, options.framing)
+                onProgress(1f, "Done")
+            }
+            val sticker = StickerItem(item.name, output.absolutePath, output.length(), animated)
+            withContext(Dispatchers.Main) { libraryStore.addSticker(sticker) }
+            sticker
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            output.delete()
+            throw cancel
         }
-        val sticker = StickerItem(item.name, output.absolutePath, output.length(), animated)
-        withContext(Dispatchers.Main) { libraryStore.addSticker(sticker) }
-        sticker
     }
 
     private fun addToWhatsApp(animated: Boolean) {

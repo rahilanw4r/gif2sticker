@@ -113,6 +113,7 @@ object AnimatedStickerEngine {
         mime: String,
         output: File,
         options: ConversionOptions = ConversionOptions(),
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): File {
         require(source.isFile && source.length() > 0L) { "Source media is missing or empty." }
@@ -140,6 +141,7 @@ object AnimatedStickerEngine {
             .toInt()
         val duration = (endMs - startMs).coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
 
+        if (isCancelled()) throw java.util.concurrent.CancellationException("Cancelled")
         onProgress(0.15f, "Decoding frames…")
         val maxFrames = options.quality.maxFrames
         val frames = decodeTimedFrames(source, mime, startMs, endMs, duration, framing, maxFrames)
@@ -156,6 +158,10 @@ object AnimatedStickerEngine {
             val plan = mutableListOf(frames.size to startQuality)
             var index = 0
             while (index < plan.size) {
+                if (isCancelled()) {
+                    output.delete()
+                    throw java.util.concurrent.CancellationException("Cancelled")
+                }
                 val (targetCount, quality) = plan[index]
                 index++
                 val subset = if (targetCount >= frames.size) frames else selectEvenlyItems(frames, targetCount)
@@ -164,6 +170,10 @@ object AnimatedStickerEngine {
                 output.delete()
                 try {
                     encodeFrames(context, subset, duration, quality, output)
+                    if (isCancelled()) {
+                        output.delete()
+                        throw java.util.concurrent.CancellationException("Cancelled")
+                    }
                     lastSize = output.length()
                     validateAnimatedWebp(output)
                     if (lastSize in 1..MAX_BYTES) {
@@ -180,6 +190,9 @@ object AnimatedStickerEngine {
                         if (frames.size > 22) plan += 22 to 22f
                         if (frames.size > 16) plan += 16 to 14f
                     }
+                } catch (cancel: java.util.concurrent.CancellationException) {
+                    output.delete()
+                    throw cancel
                 } catch (error: Exception) {
                     lastError = error
                     if (lastSize == 0L) break
