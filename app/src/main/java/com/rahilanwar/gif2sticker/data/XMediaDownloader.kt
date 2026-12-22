@@ -11,26 +11,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
-
-data class Mp4ContainerInfo(
-    val hasFtyp: Boolean = false,
-    val hasMoov: Boolean = false,
-    val hasMdat: Boolean = false,
-    val mdatSize: Long = 0L,
-    val hasVideoHeader: Boolean = false,
-    val hasSampleTable: Boolean = false,
-    val handlerType: String = "",
-    val sampleEntry: String = "",
-    val boxSummary: String = ""
-) {
-    val hasValidVideoStructure: Boolean
-        get() = hasFtyp && hasMoov && hasMdat && mdatSize > 0L && hasSampleTable &&
-            (hasVideoHeader || handlerType.equals("vide", ignoreCase = true))
-}
 
 /**
  * Downloads media from public X posts (via FxTwitter with VXTwitter fallback)
@@ -380,20 +363,16 @@ class XMediaDownloader(
         //    video track (ftyp + moov + vmhd/hdlr=vide + stbl + mdat) even when an OEM
         //    ROM's MediaExtractor reports 0 tracks. Do NOT discard a structurally valid MP4
         //    so the user can still download/save it and inspect/convert it.
-        val mp4Info = inspectMp4Container(file)
+        val mp4Info = Mp4Demuxer.inspect(file)
         if (mp4Info.hasValidVideoStructure) {
             android.util.Log.w(
                 "Gif2Sticker",
-                "Keeping structurally valid MP4 despite MediaExtractor miss: " +
-                    "hdlr=${mp4Info.handlerType}, stsd=${mp4Info.sampleEntry}, mdat=${mp4Info.mdatSize}"
+                "Keeping structurally valid MP4 despite MediaExtractor miss: ${mp4Info.diagnosticSummary()}"
             )
             return
         }
 
-        val codecHint = buildString {
-            if (mp4Info.handlerType.isNotBlank()) append("hdlr=${mp4Info.handlerType} ")
-            if (mp4Info.sampleEntry.isNotBlank()) append("codec=${mp4Info.sampleEntry} ")
-        }.trim()
+        val codecHint = mp4Info.diagnosticSummary()
         val detail = if (codecHint.isNotBlank()) "$codecHint · $responseInfo" else responseInfo
         throw IllegalArgumentException(
             "Downloaded file is not a valid video (${file.length()} bytes). $detail"
@@ -451,90 +430,5 @@ class XMediaDownloader(
             runCatching { retriever.release() }
         }
     }.getOrDefault(false)
-
-    internal fun inspectMp4Container(file: File): Mp4ContainerInfo = runCatching {
-        RandomAccessFile(file, "r").use { raf ->
-            var hasFtyp = false
-            var hasMoov = false
-            var hasMdat = false
-            var mdatSize = 0L
-            var hasVmhd = false
-            var hasStbl = false
-            var handlerType = ""
-            var sampleEntry = ""
-            val output = ArrayList<String>()
-            val containerTypes = setOf("moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex")
-
-            fun scan(start: Long, end: Long, depth: Int) {
-                if (depth > 5 || output.size >= 50) return
-                var position = start
-                while (position + 8L <= end && output.size < 50) {
-                    raf.seek(position)
-                    val size32 = raf.readInt().toLong() and 0xffffffffL
-                    val typeBytes = ByteArray(4)
-                    raf.readFully(typeBytes)
-                    val type = String(typeBytes, Charsets.US_ASCII)
-                    val headerSize: Long
-                    val boxSize: Long
-                    if (size32 == 1L && position + 16L <= end) {
-                        boxSize = raf.readLong()
-                        headerSize = 16L
-                    } else {
-                        headerSize = 8L
-                        boxSize = if (size32 == 0L) end - position else size32
-                    }
-                    if (boxSize < headerSize || position + boxSize > end) {
-                        output += "$type(bad:$boxSize)"
-                        break
-                    }
-                    val payloadStart = position + headerSize
-                    val boxEnd = position + boxSize
-                    when (type) {
-                        "ftyp" -> hasFtyp = true
-                        "moov" -> hasMoov = true
-                        "mdat" -> {
-                            hasMdat = true
-                            mdatSize += (boxSize - headerSize).coerceAtLeast(0L)
-                        }
-                        "vmhd" -> hasVmhd = true
-                        "stbl" -> hasStbl = true
-                        "hdlr" -> if (handlerType.isBlank() && payloadStart + 12L <= boxEnd) {
-                            runCatching {
-                                raf.seek(payloadStart + 8L)
-                                val h = ByteArray(4)
-                                raf.readFully(h)
-                                handlerType = String(h, Charsets.US_ASCII)
-                            }
-                        }
-                        "stsd" -> if (sampleEntry.isBlank() && payloadStart + 16L <= boxEnd) {
-                            runCatching {
-                                raf.seek(payloadStart + 12L)
-                                val entry = ByteArray(4)
-                                raf.readFully(entry)
-                                sampleEntry = String(entry, Charsets.US_ASCII)
-                            }
-                        }
-                    }
-                    output += "$type:$boxSize"
-                    if (type in containerTypes && payloadStart < boxEnd) {
-                        scan(payloadStart, boxEnd, depth + 1)
-                    }
-                    position = boxEnd
-                }
-            }
-
-            scan(0L, raf.length(), 0)
-            Mp4ContainerInfo(
-                hasFtyp = hasFtyp,
-                hasMoov = hasMoov,
-                hasMdat = hasMdat,
-                mdatSize = mdatSize,
-                hasVideoHeader = hasVmhd,
-                hasSampleTable = hasStbl,
-                handlerType = handlerType,
-                sampleEntry = sampleEntry,
-                boxSummary = output.joinToString(" | ")
-            )
-        }
-    }.getOrDefault(Mp4ContainerInfo())
 }
+

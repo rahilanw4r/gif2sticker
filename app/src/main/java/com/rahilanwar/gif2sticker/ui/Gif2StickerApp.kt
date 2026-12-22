@@ -517,8 +517,9 @@ private fun StudioScreen(
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = {
                             Text(
-                                "https://x.com/… or direct .gif link",
-                                color = StudioColors.InkMuted
+                                "Paste X or GIF link",
+                                color = StudioColors.InkMuted,
+                                maxLines = 1
                             )
                         },
                         singleLine = true,

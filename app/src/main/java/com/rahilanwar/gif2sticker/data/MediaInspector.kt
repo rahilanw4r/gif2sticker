@@ -212,7 +212,7 @@ object MediaInspector {
 
             mime.startsWith("video/", true) -> runCatching {
                 val retriever = MediaMetadataRetriever()
-                try {
+                val base = try {
                     runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
                         .onFailure { retriever.setDataSource(file.absolutePath) }
                     val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
@@ -222,7 +222,28 @@ object MediaInspector {
                 } finally {
                     runCatching { retriever.release() }
                 }
-            }.getOrDefault(MediaMetadata(animated = true))
+                if (base.width > 0 && base.height > 0 && base.durationMs > 0L) {
+                    base
+                } else {
+                    val mp4 = Mp4Demuxer.inspect(file)
+                    MediaMetadata(
+                        width = base.width.takeIf { it > 0 } ?: mp4.width,
+                        height = base.height.takeIf { it > 0 } ?: mp4.height,
+                        durationMs = base.durationMs.takeIf { it > 0L } ?: mp4.durationMs,
+                        frameCount = mp4.samples.size,
+                        animated = true
+                    )
+                }
+            }.getOrElse {
+                val mp4 = Mp4Demuxer.inspect(file)
+                MediaMetadata(
+                    width = mp4.width,
+                    height = mp4.height,
+                    durationMs = mp4.durationMs,
+                    frameCount = mp4.samples.size,
+                    animated = true
+                )
+            }
 
             mime == "image/webp" -> {
                 val info = AnimatedStickerEngine.readWebpInfo(file)

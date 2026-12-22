@@ -373,8 +373,19 @@ object AnimatedStickerEngine {
             }
         }.onFailure { failures += it }
 
+        // Pure-Kotlin MP4 box fallback for valid X tweet_video loops whose
+        // tracks Android's MediaMetadataRetriever/MediaExtractor fail to expose.
+        val mp4 = com.rahilanwar.gif2sticker.data.Mp4Demuxer.inspect(file)
+        if (mp4.durationMs > 0L) {
+            return mp4.durationMs.toInt()
+        }
+        if (mp4.hasValidVideoStructure) {
+            return 2_000
+        }
+
+        val diag = mp4.diagnosticSummary().ifBlank { "no MP4 video track" }
         throw IllegalArgumentException(
-            "Cannot read video duration (${file.length()} bytes).",
+            "Cannot read video duration (${file.length()} bytes · $diag).",
             failures.firstOrNull()
         )
     }
@@ -563,14 +574,139 @@ object AnimatedStickerEngine {
             retrieverFailure = error
         }
 
-        return try {
-            decodeVideoWithMediaCodec(file, startMs, durationMs, framing, maxFrames)
+        val extractorFailure: Throwable
+        try {
+            return decodeVideoWithMediaCodec(file, startMs, durationMs, framing, maxFrames)
         } catch (codecError: Throwable) {
             codecError.addSuppressed(retrieverFailure)
+            extractorFailure = codecError
+        }
+
+        // Third independent decoding path: pure-Kotlin MP4 box demuxer feeding
+        // MediaCodec directly, bypassing Android's MediaExtractor completely.
+        return try {
+            decodeVideoWithMp4Demuxer(file, startMs, durationMs, framing, maxFrames)
+        } catch (demuxError: Throwable) {
+            demuxError.addSuppressed(extractorFailure)
+            val diag = com.rahilanwar.gif2sticker.data.Mp4Demuxer.inspect(file).diagnosticSummary()
+            val detail = if (diag.isNotBlank()) " [$diag]" else ""
             throw IllegalArgumentException(
-                "Video decoding failed: ${codecError.message ?: retrieverFailure.message}",
-                codecError
+                "Video decoding failed: ${demuxError.message ?: extractorFailure.message}$detail",
+                demuxError
             )
+        }
+    }
+
+    private fun decodeVideoWithMp4Demuxer(
+        file: File,
+        startMs: Int,
+        durationMs: Int,
+        framing: FramingMode,
+        maxFrames: Int
+    ): List<TimedFrame> {
+        val track = com.rahilanwar.gif2sticker.data.Mp4Demuxer.inspect(file)
+        val mime = track.mediaCodecMime
+            ?: error("Unsupported codec '${track.sampleEntry.ifBlank { "unknown" }}'")
+        require(track.samples.isNotEmpty()) {
+            "No readable samples found in MP4 (${track.diagnosticSummary()})"
+        }
+        val width = track.width.coerceAtLeast(16)
+        val height = track.height.coerceAtLeast(16)
+
+        val format = MediaFormat.createVideoFormat(mime, width, height).apply {
+            track.csd0?.let { setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(it)) }
+            track.csd1?.let { setByteBuffer("csd-1", java.nio.ByteBuffer.wrap(it)) }
+        }
+
+        val codec = MediaCodec.createDecoderByType(mime)
+        val raf = java.io.RandomAccessFile(file, "r")
+        val frames = ArrayList<TimedFrame>()
+        try {
+            codec.configure(format, null, null, 0)
+            codec.start()
+
+            val startUs = startMs.toLong() * 1_000L
+            val endUs = startUs + durationMs.toLong() * 1_000L
+            val targetFrameCount = minOf(maxFrames, maxOf(2, durationMs * VIDEO_FPS / 1_000))
+            val intervalUs = (durationMs.toLong() * 1_000L / (targetFrameCount - 1)).coerceAtLeast(1L)
+            var nextTargetUs = startUs
+
+            var sampleIndex = 0
+            // Start from the nearest sync sample at or before startUs.
+            if (startUs > 0L) {
+                var lastSync = 0
+                for (i in track.samples.indices) {
+                    val s = track.samples[i]
+                    if (s.presentationTimeUs > startUs) break
+                    if (s.isSync) lastSync = i
+                }
+                sampleIndex = lastSync
+            }
+
+            val info = BufferInfo()
+            var inputEnded = false
+            var outputEnded = false
+            var iterations = 0
+            val useAnnexB = mime == "video/avc" || mime == "video/hevc"
+
+            while (!outputEnded && frames.size < targetFrameCount && iterations++ < 200_000) {
+                if (!inputEnded) {
+                    val inputIndex = codec.dequeueInputBuffer(10_000)
+                    if (inputIndex >= 0) {
+                        if (sampleIndex >= track.samples.size || track.samples[sampleIndex].presentationTimeUs > endUs) {
+                            codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEnded = true
+                        } else {
+                            val sample = track.samples[sampleIndex++]
+                            val raw = ByteArray(sample.size)
+                            raf.seek(sample.offset)
+                            raf.readFully(raw)
+                            val payload = if (useAnnexB) {
+                                com.rahilanwar.gif2sticker.data.Mp4Demuxer.toAnnexB(raw, track.nalLengthSize)
+                            } else raw
+                            val input = codec.getInputBuffer(inputIndex)!!
+                            input.clear()
+                            if (payload.size <= input.remaining()) {
+                                input.put(payload)
+                                val flags = if (sample.isSync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                                codec.queueInputBuffer(inputIndex, 0, payload.size, sample.presentationTimeUs, flags)
+                            } else {
+                                codec.queueInputBuffer(inputIndex, 0, 0, sample.presentationTimeUs, 0)
+                            }
+                        }
+                    }
+                }
+                val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
+                if (outputIndex >= 0) {
+                    if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < maxFrames) {
+                        val image = codec.getOutputImage(outputIndex)
+                        if (image != null) {
+                            try {
+                                val raw = imageToBitmap(image)
+                                val placed = try { placeOnCanvas(raw, framing) } finally { raw.recycle() }
+                                frames += TimedFrame(
+                                    placed,
+                                    ((info.presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L)
+                                )
+                                nextTargetUs = info.presentationTimeUs + intervalUs
+                            } finally {
+                                image.close()
+                            }
+                        }
+                    }
+                    outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(outputIndex, false)
+                }
+            }
+            require(frames.size >= 2) { "Demuxer decoded only ${frames.size} frame(s)." }
+            return frames
+        } catch (error: Throwable) {
+            frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+            throw error
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            runCatching { raf.close() }
         }
     }
 
