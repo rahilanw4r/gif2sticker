@@ -295,15 +295,23 @@ object AnimatedStickerEngine {
                 preset = WebPPreset.WEBP_PRESET_PICTURE
             )
             // Sort by presentation timestamp to eliminate B-frame jitter, then
-            // guarantee strictly increasing timestamps >= 8ms apart (WhatsApp spec).
+            // normalize frame 0 to 0ms and enforce >= 8ms spacing (WhatsApp spec).
             val ordered = frames.sortedBy { it.timestampMs }
+            val originMs = ordered.firstOrNull()?.timestampMs ?: 0L
             var lastTs = -MIN_FRAME_DURATION_MS
             ordered.forEachIndexed { index, frame ->
-                val ts = if (index == 0) 0L else maxOf(frame.timestampMs, lastTs + MIN_FRAME_DURATION_MS)
+                val rel = (frame.timestampMs - originMs).coerceAtLeast(0L)
+                val ts = if (index == 0) 0L else maxOf(rel, lastTs + MIN_FRAME_DURATION_MS)
                 lastTs = ts
                 encoder.addFrame(ts, frame.bitmap)
             }
-            val finalDuration = maxOf(durationMs.toLong(), lastTs + MIN_FRAME_DURATION_MS)
+            val avgDeltaMs = if (ordered.size > 1) {
+                (lastTs / (ordered.size - 1)).coerceIn(MIN_FRAME_DURATION_MS, 250L)
+            } else {
+                100L
+            }
+            // Close the loop seamlessly right after the final frame instead of freezing on it.
+            val finalDuration = (lastTs + avgDeltaMs).coerceAtLeast(MIN_DURATION_MS.toLong())
             encoder.assemble(finalDuration, Uri.fromFile(output))
         } finally {
             encoder.release()
@@ -626,8 +634,9 @@ object AnimatedStickerEngine {
             val startUs = startMs.toLong() * 1_000L
             val endUs = startUs + durationMs.toLong() * 1_000L
             val targetFrameCount = minOf(maxFrames, maxOf(2, durationMs * VIDEO_FPS / 1_000))
-            val intervalUs = (durationMs.toLong() * 1_000L / (targetFrameCount - 1)).coerceAtLeast(1L)
-            var nextTargetUs = startUs
+            // Keep all decoded frames in order (B-frames arrive out of display order),
+            // then sort by true PTS and downsample evenly afterward.
+            val maxRawDecode = maxOf(targetFrameCount * 2, 120)
 
             var sampleIndex = 0
             // Start from the nearest sync sample at or before startUs.
@@ -647,11 +656,11 @@ object AnimatedStickerEngine {
             var iterations = 0
             val useAnnexB = mime == "video/avc" || mime == "video/hevc"
 
-            while (!outputEnded && frames.size < targetFrameCount && iterations++ < 200_000) {
+            while (!outputEnded && frames.size < maxRawDecode && iterations++ < 200_000) {
                 if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
-                        if (sampleIndex >= track.samples.size || track.samples[sampleIndex].presentationTimeUs > endUs) {
+                        if (sampleIndex >= track.samples.size) {
                             codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEnded = true
                         } else {
@@ -676,7 +685,7 @@ object AnimatedStickerEngine {
                 }
                 val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
                 if (outputIndex >= 0) {
-                    if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < maxFrames) {
+                    if (info.size > 0 && info.presentationTimeUs in startUs..endUs && frames.size < maxRawDecode) {
                         val image = codec.getOutputImage(outputIndex)
                         if (image != null) {
                             try {
@@ -686,9 +695,6 @@ object AnimatedStickerEngine {
                                     placed,
                                     ((info.presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L)
                                 )
-                                while (nextTargetUs <= info.presentationTimeUs) {
-                                    nextTargetUs += intervalUs
-                                }
                             } finally {
                                 image.close()
                             }
@@ -699,7 +705,12 @@ object AnimatedStickerEngine {
                 }
             }
             require(frames.size >= 2) { "Demuxer decoded only ${frames.size} frame(s)." }
-            return frames.sortedBy { it.timestampMs }
+            val sorted = frames.sortedBy { it.timestampMs }
+            if (sorted.size <= targetFrameCount) return sorted
+            val selected = selectEvenlyItems(sorted, targetFrameCount)
+            val keptBitmaps = selected.mapTo(HashSet()) { it.bitmap }
+            sorted.forEach { if (it.bitmap !in keptBitmaps && !it.bitmap.isRecycled) it.bitmap.recycle() }
+            return selected
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             throw error
@@ -842,12 +853,11 @@ object AnimatedStickerEngine {
             val info = BufferInfo()
             var inputEnded = false
             var outputEnded = false
-            var nextTargetUs = startUs
             val targetFrameCount = minOf(maxFrames, maxOf(2, durationMs * VIDEO_FPS / 1_000))
-            val intervalUs = (durationMs.toLong() * 1_000L / (targetFrameCount - 1)).coerceAtLeast(1L)
+            val maxRawDecode = maxOf(targetFrameCount * 2, 120)
             var iterations = 0
 
-            while (!outputEnded && frames.size < targetFrameCount && iterations++ < 200_000) {
+            while (!outputEnded && frames.size < maxRawDecode && iterations++ < 200_000) {
                 if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -865,16 +875,13 @@ object AnimatedStickerEngine {
                 }
                 val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
                 if (outputIndex >= 0) {
-                    if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < maxFrames) {
+                    if (info.size > 0 && info.presentationTimeUs in startUs..endUs && frames.size < maxRawDecode) {
                         val image = codec.getOutputImage(outputIndex)
                         if (image != null) {
                             try {
                                 val raw = imageToBitmap(image)
                                 val placed = try { placeOnCanvas(raw, framing) } finally { raw.recycle() }
                                 frames += TimedFrame(placed, ((info.presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L))
-                                while (nextTargetUs <= info.presentationTimeUs) {
-                                    nextTargetUs += intervalUs
-                                }
                             } finally {
                                 image.close()
                             }
@@ -885,7 +892,12 @@ object AnimatedStickerEngine {
                 }
             }
             require(frames.size >= 2) { "MediaCodec decoded only ${frames.size} frame(s)." }
-            return frames.sortedBy { it.timestampMs }
+            val sorted = frames.sortedBy { it.timestampMs }
+            if (sorted.size <= targetFrameCount) return sorted
+            val selected = selectEvenlyItems(sorted, targetFrameCount)
+            val keptBitmaps = selected.mapTo(HashSet()) { it.bitmap }
+            sorted.forEach { if (it.bitmap !in keptBitmaps && !it.bitmap.isRecycled) it.bitmap.recycle() }
+            return selected
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             throw error

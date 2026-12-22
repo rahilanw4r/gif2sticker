@@ -189,6 +189,7 @@ object Mp4Demuxer {
                     }
                     "stsd" -> currentTrack?.let { parseStsd(raf, payloadStart, boxEnd, it) }
                     "stts" -> currentTrack?.let { parseStts(raf, payloadStart, boxEnd, it) }
+                    "ctts" -> currentTrack?.let { parseCtts(raf, payloadStart, boxEnd, it) }
                     "stsc" -> currentTrack?.let { parseStsc(raf, payloadStart, boxEnd, it) }
                     "stsz" -> currentTrack?.let { parseStsz(raf, payloadStart, boxEnd, it) }
                     "stco" -> currentTrack?.let { parseStco(raf, payloadStart, boxEnd, it, is64Bit = false) }
@@ -355,6 +356,24 @@ object Mp4Demuxer {
         }
     }
 
+    private fun parseCtts(raf: RandomAccessFile, payloadStart: Long, boxEnd: Long, track: TrackBuilder) {
+        if (payloadStart + 8L > boxEnd) return
+        raf.seek(payloadStart)
+        val version = raf.readUnsignedByte()
+        raf.seek(payloadStart + 4L)
+        val count = raf.readInt().coerceIn(0, 100_000)
+        repeat(count) {
+            if (raf.filePointer + 8L > boxEnd) return
+            val sampleCount = raf.readInt()
+            val offset = if (version == 1) {
+                raf.readInt().toLong() // signed 32-bit in v1
+            } else {
+                raf.readInt().toLong() and 0xFFFFFFFFL // unsigned 32-bit in v0
+            }
+            track.ctts += sampleCount to offset
+        }
+    }
+
     private fun parseStsc(raf: RandomAccessFile, payloadStart: Long, boxEnd: Long, track: TrackBuilder) {
         if (payloadStart + 8L > boxEnd) return
         raf.seek(payloadStart + 4L)
@@ -427,6 +446,7 @@ object Mp4Demuxer {
         var csd0: ByteArray? = null
         var csd1: ByteArray? = null
         val stts = ArrayList<Pair<Int, Long>>()
+        val ctts = ArrayList<Pair<Int, Long>>()
         val stsc = ArrayList<Pair<Int, Int>>()
         val sampleSizes = ArrayList<Int>()
         val chunkOffsets = ArrayList<Long>()
@@ -440,23 +460,41 @@ object Mp4Demuxer {
             if (totalSamples == 0 || chunkOffsets.isEmpty() || stsc.isEmpty()) return emptyList()
             val ts = timescale.takeIf { it > 0L } ?: fallbackTimescale.takeIf { it > 0L } ?: 1_000L
 
-            // Expand timestamps from stts.
-            val ptsList = LongArray(totalSamples)
+            // Expand decoding timestamps (DTS) from stts.
+            val ptsTicks = LongArray(totalSamples)
             var cursorTicks = 0L
             var sIdx = 0
             for ((count, delta) in stts) {
                 repeat(count) {
                     if (sIdx < totalSamples) {
-                        ptsList[sIdx] = cursorTicks * 1_000_000L / ts
+                        ptsTicks[sIdx] = cursorTicks
                         cursorTicks += delta
                         sIdx++
                     }
                 }
             }
-            val defaultDeltaUs = if (sIdx > 1) ptsList[sIdx - 1] / (sIdx - 1) else 33_333L
+            val defaultDeltaTicks = if (sIdx > 1) cursorTicks / sIdx else ts / 30L
             while (sIdx < totalSamples) {
-                ptsList[sIdx] = sIdx * defaultDeltaUs
+                ptsTicks[sIdx] = sIdx * defaultDeltaTicks
                 sIdx++
+            }
+
+            // Apply composition time offsets (ctts) so B-frames receive true display PTS.
+            if (ctts.isNotEmpty()) {
+                var cIdx = 0
+                for ((count, offset) in ctts) {
+                    repeat(count) {
+                        if (cIdx < totalSamples) {
+                            ptsTicks[cIdx] += offset
+                            cIdx++
+                        }
+                    }
+                }
+            }
+
+            val minPtsTicks = ptsTicks.minOrNull() ?: 0L
+            val ptsList = LongArray(totalSamples) { i ->
+                ((ptsTicks[i] - minPtsTicks).coerceAtLeast(0L)) * 1_000_000L / ts
             }
 
             // Expand chunk -> sample offsets from stsc + stco + stsz.

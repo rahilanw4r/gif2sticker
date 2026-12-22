@@ -138,4 +138,65 @@ class Mp4DemuxerTest {
             annexB
         )
     }
+
+    @Test
+    fun testCttsAppliesCompositionTimeOffsetsForBFrames() {
+        val ftyp = box("ftyp", concat("isom".toByteArray(), ByteArray(8)))
+        val entryBody = ByteArrayOutputStream().apply {
+            val d = DataOutputStream(this)
+            d.write(ByteArray(24)); d.writeShort(160); d.writeShort(120); d.write(ByteArray(50))
+        }.toByteArray()
+        val stsd = box("stsd", concat(ByteArray(4), ByteArrayOutputStream().apply { DataOutputStream(this).writeInt(1) }.toByteArray(), box("avc1", entryBody)))
+        // 3 frames, DTS = 0, 100, 200 (timescale 1000)
+        val stts = box("stts", ByteArrayOutputStream().apply {
+            val d = DataOutputStream(this)
+            d.writeInt(0); d.writeInt(1); d.writeInt(3); d.writeInt(100)
+        }.toByteArray())
+        // ctts v0 offsets: frame0=+100 (pts=100), frame1=+200 (pts=300), frame2=0 (pts=200)
+        val ctts = box("ctts", ByteArrayOutputStream().apply {
+            val d = DataOutputStream(this)
+            d.writeInt(0); d.writeInt(3)
+            d.writeInt(1); d.writeInt(100)
+            d.writeInt(1); d.writeInt(200)
+            d.writeInt(1); d.writeInt(0)
+        }.toByteArray())
+        val stsc = box("stsc", ByteArrayOutputStream().apply {
+            val d = DataOutputStream(this)
+            d.writeInt(0); d.writeInt(1); d.writeInt(1); d.writeInt(3); d.writeInt(1)
+        }.toByteArray())
+        val stsz = box("stsz", ByteArrayOutputStream().apply {
+            val d = DataOutputStream(this)
+            d.writeInt(0); d.writeInt(4); d.writeInt(3)
+        }.toByteArray())
+        val vmhd = box("vmhd", ByteArray(12))
+        val hdlr = box("hdlr", concat(ByteArray(8), "vide".toByteArray(), ByteArray(16)))
+        val mdhd = box("mdhd", ByteArrayOutputStream().apply {
+            val d = DataOutputStream(this)
+            d.writeInt(0); d.writeInt(0); d.writeInt(0); d.writeInt(1000); d.writeInt(300); d.writeInt(0)
+        }.toByteArray())
+
+        fun build(offset: Int): ByteArray {
+            val stco = box("stco", ByteArrayOutputStream().apply {
+                val d = DataOutputStream(this)
+                d.writeInt(0); d.writeInt(1); d.writeInt(offset)
+            }.toByteArray())
+            val stbl = box("stbl", concat(stsd, stts, ctts, stsc, stsz, stco))
+            val moov = box("moov", box("trak", box("mdia", concat(mdhd, hdlr, box("minf", concat(vmhd, stbl))))))
+            return concat(ftyp, moov, box("mdat", ByteArray(12)))
+        }
+
+        val dummy = build(0)
+        val temp = File.createTempFile("mp4ctts_", ".mp4")
+        try {
+            temp.writeBytes(build(dummy.size - 12))
+            val info = Mp4Demuxer.inspect(temp)
+            assertEquals(3, info.samples.size)
+            // Normalized by minPts (100ms): [0ms, 200ms, 100ms] -> proves B-frame ordering!
+            assertEquals(0L, info.samples[0].presentationTimeUs)
+            assertEquals(200_000L, info.samples[1].presentationTimeUs)
+            assertEquals(100_000L, info.samples[2].presentationTimeUs)
+        } finally {
+            temp.delete()
+        }
+    }
 }
