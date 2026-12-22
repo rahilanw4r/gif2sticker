@@ -37,9 +37,9 @@ enum class QualityPreset(
     val maxFrames: Int,
     val qualityLadder: List<Float>
 ) {
-    HIGH("High detail", 72, listOf(76f, 62f, 50f, 40f, 30f, 22f)),
-    BALANCED("Balanced", 60, listOf(68f, 54f, 42f, 32f, 24f, 16f)),
-    COMPACT("Compact", 36, listOf(56f, 44f, 32f, 24f, 16f))
+    HIGH("High detail", 60, listOf(68f, 48f, 32f)),
+    BALANCED("Balanced", 48, listOf(58f, 38f, 24f)),
+    COMPACT("Compact", 30, listOf(48f, 30f, 18f))
 }
 
 data class ConversionOptions(
@@ -58,9 +58,9 @@ data class WebpInfo(
 )
 
 /**
- * Bounded-work animated and static WebP sticker conversion targeting WhatsApp's
- * 512x512, <= 500 KB, <= 10 s specification with adaptive quality and frame-rate
- * fitting.
+ * Fast, bounded-work animated and static WebP sticker conversion targeting
+ * WhatsApp's 512x512, <= 500 KB, <= 10 s specification with adaptive size-ratio
+ * quality fitting.
  */
 object AnimatedStickerEngine {
     const val SIZE = 512
@@ -68,7 +68,7 @@ object AnimatedStickerEngine {
     const val MAX_DURATION_MS = 10_000
     const val MIN_DURATION_MS = 200
     private const val MIN_FRAME_DURATION_MS = 8L
-    private const val VIDEO_FPS = 24
+    private const val VIDEO_FPS = 20
 
     private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
@@ -148,46 +148,42 @@ object AnimatedStickerEngine {
         var lastError: Throwable? = null
 
         try {
-            // Adaptive two-stage strategy:
-            // First keep all decoded frames while stepping down quality.
-            // If still > 500 KB, progressively reduce frame count as well so
-            // long or detailed GIFs succeed instead of failing.
-            val frameBudgets = listOf(frames.size, 60, 48, 36, 28, 22, 16)
-                .filter { it in 2..frames.size }
-                .distinct()
-
-            val totalAttempts = options.quality.qualityLadder.size * frameBudgets.size
-            var attempt = 0
-
-            for (budget in frameBudgets) {
-                val subset = if (budget == frames.size) frames else selectEvenlyItems(frames, budget)
-                val qualities = if (budget == frames.size) {
-                    options.quality.qualityLadder
-                } else {
-                    listOf(44f, 32f, 22f, 15f)
-                }
-
-                for (quality in qualities) {
-                    attempt++
-                    val pct = 0.30f + 0.65f * (attempt.toFloat() / totalAttempts.coerceAtLeast(1))
-                    onProgress(pct.coerceAtMost(0.95f), "Optimizing (${subset.size}f · q${quality.toInt()})…")
-                    output.delete()
-                    try {
-                        encodeFrames(context, subset, duration, quality, output)
-                        lastSize = output.length()
-                        validateAnimatedWebp(output)
-                        if (lastSize in 1..MAX_BYTES) {
-                            onProgress(1f, "Done")
-                            return output
-                        }
-                        lastError = IllegalArgumentException("Animated WebP exceeded 500 KB (${lastSize / 1024} KB).")
-                    } catch (error: Exception) {
-                        lastError = error
-                        // If the encoder itself rejected the frame stream, stop early.
-                        if (lastSize == 0L) break
+            // Fast bounded plan (max 5 passes instead of 30):
+            // 1. Try full decoded frames at the preset's starting quality.
+            // 2. If over 500 KB, jump quality proportionally using the size ratio.
+            // 3. Only reduce frame count if full frames still exceed 500 KB.
+            val startQuality = options.quality.qualityLadder.firstOrNull() ?: 58f
+            val plan = mutableListOf(frames.size to startQuality)
+            var index = 0
+            while (index < plan.size) {
+                val (targetCount, quality) = plan[index]
+                index++
+                val subset = if (targetCount >= frames.size) frames else selectEvenlyItems(frames, targetCount)
+                val pct = 0.25f + 0.70f * (index.toFloat() / 5f).coerceAtMost(1f)
+                onProgress(pct.coerceAtMost(0.95f), "Encoding (${subset.size}f · q${quality.toInt()})…")
+                output.delete()
+                try {
+                    encodeFrames(context, subset, duration, quality, output)
+                    lastSize = output.length()
+                    validateAnimatedWebp(output)
+                    if (lastSize in 1..MAX_BYTES) {
+                        onProgress(1f, "Done")
+                        return output
                     }
+                    lastError = IllegalArgumentException("Animated WebP exceeded 500 KB (${lastSize / 1024} KB).")
+                    // Add next adaptive step based on how far over 500 KB we landed.
+                    if (plan.size == 1 && lastSize > MAX_BYTES) {
+                        val ratio = MAX_BYTES.toFloat() / lastSize.toFloat()
+                        val jumpedQ = (quality * ratio * 0.90f).coerceIn(18f, 44f)
+                        plan += frames.size to jumpedQ
+                        if (frames.size > 32) plan += 32 to 34f
+                        if (frames.size > 22) plan += 22 to 22f
+                        if (frames.size > 16) plan += 16 to 14f
+                    }
+                } catch (error: Exception) {
+                    lastError = error
+                    if (lastSize == 0L) break
                 }
-                if (lastSize == 0L && lastError != null) break
             }
         } finally {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
@@ -281,7 +277,7 @@ object AnimatedStickerEngine {
             width = SIZE,
             height = SIZE,
             options = WebPAnimEncoderOptions(
-                minimizeSize = true,
+                minimizeSize = false,
                 allowMixed = true,
                 animParams = WebPMuxAnimParams(backgroundColor = Color.TRANSPARENT, loopCount = 0)
             )
@@ -291,8 +287,8 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 4,
-                    alphaQuality = 90,
+                    method = 2,
+                    alphaQuality = 85,
                     exact = false,
                     threadLevel = 1
                 ),
@@ -909,22 +905,35 @@ object AnimatedStickerEngine {
         val yPlane = image.planes[0]
         val uPlane = image.planes[1]
         val vPlane = image.planes[2]
-        val yBuffer = yPlane.buffer
-        val uBuffer = uPlane.buffer
-        val vBuffer = vPlane.buffer
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        val uRowStride = uPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
+        val vRowStride = vPlane.rowStride
+        val vPixelStride = vPlane.pixelStride
+
+        val yBytes = ByteArray(yPlane.buffer.remaining()).also { yPlane.buffer.duplicate().get(it) }
+        val uBytes = ByteArray(uPlane.buffer.remaining()).also { uPlane.buffer.duplicate().get(it) }
+        val vBytes = ByteArray(vPlane.buffer.remaining()).also { vPlane.buffer.duplicate().get(it) }
+
         val pixels = IntArray(width * height)
+        var outIndex = 0
         for (row in 0 until height) {
+            val yRowOffset = row * yRowStride
+            val uvRow = row shr 1
+            val uRowOffset = uvRow * uRowStride
+            val vRowOffset = uvRow * vRowStride
             for (col in 0 until width) {
-                val y = yBuffer.get(row * yPlane.rowStride + col * yPlane.pixelStride).toInt() and 0xFF
-                val uvRow = row / 2
-                val uvCol = col / 2
-                val u = (uBuffer.get(uvRow * uPlane.rowStride + uvCol * uPlane.pixelStride).toInt() and 0xFF) - 128
-                val v = (vBuffer.get(uvRow * vPlane.rowStride + uvCol * vPlane.pixelStride).toInt() and 0xFF) - 128
-                val yy = (y - 16).coerceAtLeast(0)
-                val r = ((298 * yy + 409 * v + 128) shr 8).coerceIn(0, 255)
-                val g = ((298 * yy - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)
-                val b = ((298 * yy + 516 * u + 128) shr 8).coerceIn(0, 255)
-                pixels[row * width + col] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                val y = yBytes[yRowOffset + col * yPixelStride].toInt() and 0xFF
+                val uvCol = col shr 1
+                val u = (uBytes[uRowOffset + uvCol * uPixelStride].toInt() and 0xFF) - 128
+                val v = (vBytes[vRowOffset + uvCol * vPixelStride].toInt() and 0xFF) - 128
+                val yy = if (y > 16) y - 16 else 0
+                val y298 = 298 * yy + 128
+                val r = ((y298 + 409 * v) shr 8).coerceIn(0, 255)
+                val g = ((y298 - 100 * u - 208 * v) shr 8).coerceIn(0, 255)
+                val b = ((y298 + 516 * u) shr 8).coerceIn(0, 255)
+                pixels[outIndex++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
         return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
