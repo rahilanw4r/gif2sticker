@@ -818,7 +818,7 @@ private fun LibraryScreen(
             }
         }
 
-        // WhatsApp pack cards
+        // WhatsApp pack readiness cards
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -838,6 +838,105 @@ private fun LibraryScreen(
                 modifier = Modifier.weight(1f)
             )
         }
+
+        // Dedicated, unmistakable WhatsApp pack CTA button(s)
+        val showAnimatedBtn = filter != StickerFilter.STATIC
+        val showStaticBtn = filter == StickerFilter.STATIC || staticCount >= 3
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (showAnimatedBtn) {
+                val ready = animatedCount >= 3
+                Button(
+                    onClick = { onAddToWhatsApp(true) },
+                    enabled = ready,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StudioColors.Emerald,
+                        contentColor = StudioColors.OnEmerald,
+                        disabledContainerColor = StudioColors.SurfaceRaised,
+                        disabledContentColor = StudioColors.InkMuted
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (ready) {
+                            "Add animated pack to WhatsApp (${animatedCount.coerceAtMost(30)})"
+                        } else {
+                            "Add animated pack to WhatsApp ($animatedCount/3)"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+            if (showStaticBtn) {
+                val ready = staticCount >= 3
+                if (filter == StickerFilter.STATIC) {
+                    Button(
+                        onClick = { onAddToWhatsApp(false) },
+                        enabled = ready,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StudioColors.Emerald,
+                            contentColor = StudioColors.OnEmerald,
+                            disabledContainerColor = StudioColors.SurfaceRaised,
+                            disabledContentColor = StudioColors.InkMuted
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (ready) {
+                                "Add photo pack to WhatsApp (${staticCount.coerceAtMost(30)})"
+                            } else {
+                                "Add photo pack to WhatsApp ($staticCount/3)"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onAddToWhatsApp(false) },
+                        enabled = ready,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StudioColors.Emerald.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            tint = StudioColors.Emerald,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Add photo pack to WhatsApp (${staticCount.coerceAtMost(30)})",
+                            color = StudioColors.Emerald,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+
 
         // Filter row
         Row(
