@@ -283,3 +283,54 @@ private fun SpecCell(
         )
     }
 }
+
+@Composable
+fun LiveAnimatedPreview(
+    file: File,
+    contentScale: ImageView.ScaleType,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val imageView = remember(file.absolutePath) {
+        ImageView(context).apply {
+            layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            adjustViewBounds = false
+            scaleType = contentScale
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(file.absolutePath) {
+        val loaded = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val drawable = android.graphics.ImageDecoder.decodeDrawable(
+                    android.graphics.ImageDecoder.createSource(file)
+                )
+                imageView.setImageDrawable(drawable)
+                (drawable as? android.graphics.drawable.AnimatedImageDrawable)?.apply {
+                    repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE
+                    start()
+                }
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+        if (!loaded) {
+            val fallback = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+            if (fallback != null) imageView.setImageBitmap(fallback)
+        }
+        onDispose {
+            (imageView.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+            imageView.setImageDrawable(null)
+        }
+    }
+    androidx.compose.ui.viewinterop.AndroidView(
+        factory = { imageView },
+        update = { it.scaleType = contentScale },
+        modifier = modifier
+    )
+}
+
