@@ -37,9 +37,9 @@ enum class QualityPreset(
     val maxFrames: Int,
     val qualityLadder: List<Float>
 ) {
-    HIGH("High detail", 45, listOf(78f, 64f, 50f, 36f, 24f)),
-    BALANCED("Balanced", 60, listOf(68f, 52f, 38f, 26f, 18f)),
-    COMPACT("Compact", 30, listOf(56f, 42f, 30f, 20f, 14f))
+    HIGH("High detail", 72, listOf(76f, 62f, 50f, 40f, 30f, 22f)),
+    BALANCED("Balanced", 60, listOf(68f, 54f, 42f, 32f, 24f, 16f)),
+    COMPACT("Compact", 36, listOf(56f, 44f, 32f, 24f, 16f))
 }
 
 data class ConversionOptions(
@@ -68,7 +68,7 @@ object AnimatedStickerEngine {
     const val MAX_DURATION_MS = 10_000
     const val MIN_DURATION_MS = 200
     private const val MIN_FRAME_DURATION_MS = 8L
-    private const val VIDEO_FPS = 20
+    private const val VIDEO_FPS = 24
 
     private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
@@ -152,7 +152,7 @@ object AnimatedStickerEngine {
             // First keep all decoded frames while stepping down quality.
             // If still > 500 KB, progressively reduce frame count as well so
             // long or detailed GIFs succeed instead of failing.
-            val frameBudgets = listOf(frames.size, 36, 24, 16, 10)
+            val frameBudgets = listOf(frames.size, 60, 48, 36, 28, 22, 16)
                 .filter { it in 2..frames.size }
                 .distinct()
 
@@ -164,7 +164,7 @@ object AnimatedStickerEngine {
                 val qualities = if (budget == frames.size) {
                     options.quality.qualityLadder
                 } else {
-                    listOf(42f, 28f, 18f, 12f)
+                    listOf(44f, 32f, 22f, 15f)
                 }
 
                 for (quality in qualities) {
@@ -281,7 +281,7 @@ object AnimatedStickerEngine {
             width = SIZE,
             height = SIZE,
             options = WebPAnimEncoderOptions(
-                minimizeSize = false,
+                minimizeSize = true,
                 allowMixed = true,
                 animParams = WebPMuxAnimParams(backgroundColor = Color.TRANSPARENT, loopCount = 0)
             )
@@ -291,16 +291,18 @@ object AnimatedStickerEngine {
                 config = WebPConfig(
                     lossless = WebPConfig.COMPRESSION_LOSSY,
                     quality = quality,
-                    method = 3,
-                    alphaQuality = 100,
-                    exact = true,
+                    method = 4,
+                    alphaQuality = 90,
+                    exact = false,
                     threadLevel = 1
                 ),
                 preset = WebPPreset.WEBP_PRESET_PICTURE
             )
-            // Guarantee strictly increasing timestamps >= 8ms apart (WhatsApp spec).
+            // Sort by presentation timestamp to eliminate B-frame jitter, then
+            // guarantee strictly increasing timestamps >= 8ms apart (WhatsApp spec).
+            val ordered = frames.sortedBy { it.timestampMs }
             var lastTs = -MIN_FRAME_DURATION_MS
-            frames.forEachIndexed { index, frame ->
+            ordered.forEachIndexed { index, frame ->
                 val ts = if (index == 0) 0L else maxOf(frame.timestampMs, lastTs + MIN_FRAME_DURATION_MS)
                 lastTs = ts
                 encoder.addFrame(ts, frame.bitmap)
@@ -688,7 +690,9 @@ object AnimatedStickerEngine {
                                     placed,
                                     ((info.presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L)
                                 )
-                                nextTargetUs = info.presentationTimeUs + intervalUs
+                                while (nextTargetUs <= info.presentationTimeUs) {
+                                    nextTargetUs += intervalUs
+                                }
                             } finally {
                                 image.close()
                             }
@@ -699,7 +703,7 @@ object AnimatedStickerEngine {
                 }
             }
             require(frames.size >= 2) { "Demuxer decoded only ${frames.size} frame(s)." }
-            return frames
+            return frames.sortedBy { it.timestampMs }
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             throw error
@@ -709,6 +713,98 @@ object AnimatedStickerEngine {
             runCatching { raf.close() }
         }
     }
+
+    /**
+     * Extracts the first decodable frame from an MP4 via our pure-Kotlin
+     * demuxer + MediaCodec when Android's MediaMetadataRetriever fails.
+     */
+    fun decodeThumbnailWithMp4Demuxer(file: File, maxDim: Int = 256): Bitmap? = runCatching {
+        val track = com.rahilanwar.gif2sticker.data.Mp4Demuxer.inspect(file)
+        val mime = track.mediaCodecMime ?: return@runCatching null
+        if (track.samples.isEmpty()) return@runCatching null
+        val format = MediaFormat.createVideoFormat(
+            mime,
+            track.width.coerceAtLeast(16),
+            track.height.coerceAtLeast(16)
+        ).apply {
+            track.csd0?.let { setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(it)) }
+            track.csd1?.let { setByteBuffer("csd-1", java.nio.ByteBuffer.wrap(it)) }
+        }
+        val codec = MediaCodec.createDecoderByType(mime)
+        val raf = java.io.RandomAccessFile(file, "r")
+        try {
+            codec.configure(format, null, null, 0)
+            codec.start()
+            val info = BufferInfo()
+            var sampleIndex = 0
+            var inputEnded = false
+            var outputEnded = false
+            var iterations = 0
+            val useAnnexB = mime == "video/avc" || mime == "video/hevc"
+            val maxSamples = minOf(track.samples.size, 30)
+
+            while (!outputEnded && iterations++ < 4_000) {
+                if (!inputEnded) {
+                    val inIdx = codec.dequeueInputBuffer(10_000)
+                    if (inIdx >= 0) {
+                        if (sampleIndex >= maxSamples) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputEnded = true
+                        } else {
+                            val sample = track.samples[sampleIndex++]
+                            val raw = ByteArray(sample.size)
+                            raf.seek(sample.offset)
+                            raf.readFully(raw)
+                            val payload = if (useAnnexB) {
+                                com.rahilanwar.gif2sticker.data.Mp4Demuxer.toAnnexB(raw, track.nalLengthSize)
+                            } else raw
+                            val input = codec.getInputBuffer(inIdx)!!
+                            input.clear()
+                            if (payload.size <= input.remaining()) {
+                                input.put(payload)
+                                val flags = if (sample.isSync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                                codec.queueInputBuffer(inIdx, 0, payload.size, sample.presentationTimeUs, flags)
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, 0, sample.presentationTimeUs, 0)
+                            }
+                        }
+                    }
+                }
+                val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                if (outIdx >= 0) {
+                    if (info.size > 0) {
+                        val image = codec.getOutputImage(outIdx)
+                        if (image != null) {
+                            try {
+                                val raw = imageToBitmap(image)
+                                codec.releaseOutputBuffer(outIdx, false)
+                                val maxSide = maxOf(raw.width, raw.height)
+                                if (maxSide <= maxDim) return@runCatching raw
+                                val scale = maxDim.toFloat() / maxSide
+                                val scaled = Bitmap.createScaledBitmap(
+                                    raw,
+                                    (raw.width * scale).toInt().coerceAtLeast(1),
+                                    (raw.height * scale).toInt().coerceAtLeast(1),
+                                    true
+                                )
+                                if (scaled !== raw) raw.recycle()
+                                return@runCatching scaled
+                            } finally {
+                                image.close()
+                            }
+                        }
+                    }
+                    outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(outIdx, false)
+                }
+            }
+            null
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            runCatching { raf.close() }
+        }
+    }.getOrNull()
 
     private fun decodeVideoWithMediaCodec(
         file: File,
@@ -780,7 +876,9 @@ object AnimatedStickerEngine {
                                 val raw = imageToBitmap(image)
                                 val placed = try { placeOnCanvas(raw, framing) } finally { raw.recycle() }
                                 frames += TimedFrame(placed, ((info.presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L))
-                                nextTargetUs = info.presentationTimeUs + intervalUs
+                                while (nextTargetUs <= info.presentationTimeUs) {
+                                    nextTargetUs += intervalUs
+                                }
                             } finally {
                                 image.close()
                             }
@@ -791,7 +889,7 @@ object AnimatedStickerEngine {
                 }
             }
             require(frames.size >= 2) { "MediaCodec decoded only ${frames.size} frame(s)." }
-            return frames
+            return frames.sortedBy { it.timestampMs }
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             throw error

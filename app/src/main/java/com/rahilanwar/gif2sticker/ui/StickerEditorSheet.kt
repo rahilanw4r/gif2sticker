@@ -378,22 +378,32 @@ fun LiveAnimatedPreview(
     val context = LocalContext.current
     val imageView = remember(file.absolutePath) {
         ImageView(context).apply {
-            adjustViewBounds = true
+            layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            adjustViewBounds = false
             scaleType = contentScale
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
     }
     DisposableEffect(file.absolutePath) {
-        try {
+        val loaded = runCatching {
             if (Build.VERSION.SDK_INT >= 28) {
                 val drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
                 imageView.setImageDrawable(drawable)
-                (drawable as? AnimatedImageDrawable)?.start()
+                (drawable as? AnimatedImageDrawable)?.apply {
+                    repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                    start()
+                }
+                true
             } else {
-                imageView.setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
+                false
             }
-        } catch (error: Exception) {
-            android.util.Log.e("Gif2Sticker", "Animated preview failed", error)
+        }.getOrDefault(false)
+        if (!loaded) {
+            val fallback = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+            if (fallback != null) imageView.setImageBitmap(fallback)
         }
         onDispose {
             (imageView.drawable as? AnimatedImageDrawable)?.stop()
