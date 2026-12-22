@@ -32,10 +32,17 @@ jobs:
         run: gradle testDebugUnitTest
       - name: Assemble debug APK
         run: gradle assembleDebug
+      - name: Prepare release artifact
+        run: |
+          VERSION="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)"
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Gif2Sticker-v${VERSION}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Gif2Sticker-latest.apk"
+          sha256sum "dist/Gif2Sticker-v${VERSION}.apk" > "dist/Gif2Sticker-v${VERSION}.apk.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: Gif2Sticker-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
+          name: Gif2Sticker-${{ github.sha }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 14
 
@@ -47,16 +54,30 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: Gif2Sticker-debug-${{ github.sha }}
-          path: app/build/outputs/apk/debug
-      - name: Publish direct APK download
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.sha }}
-          name: "Gif2Sticker development build ${{ github.run_number }}"
-          prerelease: true
-          generate_release_notes: false
-          fail_on_unmatched_files: true
-          files: app/build/outputs/apk/debug/*.apk
+          name: Gif2Sticker-${{ github.sha }}
+          path: dist
+      - name: Publish latest GitHub Release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)"
+          COMMIT_SHORT="$(git rev-parse --short HEAD)"
+          git tag -f latest HEAD
+          git push origin latest --force
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest \
+              --title "Gif2Sticker v${VERSION}" \
+              --notes "Latest installable APK built from \`main\` (\`${COMMIT_SHORT}\`)." \
+              --prerelease=false \
+              --latest
+            gh release upload latest dist/* --clobber
+          else
+            gh release create latest dist/* \
+              --title "Gif2Sticker v${VERSION}" \
+              --notes "Latest installable APK built from \`main\` (\`${COMMIT_SHORT}\`)." \
+              --prerelease=false \
+              --latest
+          fi
