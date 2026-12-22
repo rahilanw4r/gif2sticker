@@ -247,10 +247,12 @@ fun Gif2StickerApp(
         containerColor = StudioColors.Canvas,
         contentColor = StudioColors.Ink,
         topBar = {
-            StudioTopBar(
-                showSettingsAction = tab != 2,
-                onSettingsClick = { tab = 2 }
-            )
+            if (tab == 0) {
+                StudioTopBar(
+                    showSettingsAction = true,
+                    onSettingsClick = { tab = 2 }
+                )
+            }
         },
         bottomBar = {
             StudioBottomBar(
@@ -532,9 +534,8 @@ private fun StudioScreen(
 
         item(key = "input_card") {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = StudioColors.Surface,
-                border = BorderStroke(1.dp, StudioColors.Border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -738,10 +739,10 @@ private fun StudioScreen(
             }
         }
 
-        // Last item on the home screen: tasteful Buy me a coffee support card.
+        // Last item on the home screen: minimal Buy me a coffee pill link.
         item(key = "coffee_footer") {
-            Column(modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)) {
-                SupportCoffeeCard(onClick = onBuyMeACoffee)
+            Column(modifier = Modifier.padding(top = 12.dp, bottom = 14.dp)) {
+                SupportCoffeeLink(onClick = onBuyMeACoffee)
             }
         }
     }
@@ -865,50 +866,24 @@ private fun LibraryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Library",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = StudioColors.Ink
-                )
-                Text(
-                    text = "${stickers.size} saved locally · up to 30 per pack",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = StudioColors.InkSecondary
-                )
-            }
-        }
-
-        // WhatsApp pack readiness cards
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PackStatusCard(
-                title = "Animated",
-                subtitle = "${(3 - animatedCount).coerceAtLeast(0)} more needed",
-                count = animatedCount,
-                onAddClick = { onAddToWhatsApp(true) },
-                modifier = Modifier.weight(1f)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Library",
+                style = MaterialTheme.typography.headlineMedium,
+                color = StudioColors.Ink
             )
-            PackStatusCard(
-                title = "Static",
-                subtitle = "${(3 - staticCount).coerceAtLeast(0)} more needed",
-                count = staticCount,
-                onAddClick = { onAddToWhatsApp(false) },
-                modifier = Modifier.weight(1f)
+            Text(
+                text = "${if (stickers.size == 1) "1 sticker" else "${stickers.size} stickers"} saved · up to 30 per pack",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = StudioColors.InkMuted
             )
         }
 
-        // Dedicated, unmistakable WhatsApp pack CTA button(s)
+        // WhatsApp sticker pack button pinned right at the top
         val showAnimatedBtn = filter != StickerFilter.STATIC
         val showStaticBtn = filter == StickerFilter.STATIC || staticCount >= 3
         Column(
@@ -920,7 +895,7 @@ private fun LibraryScreen(
                 Button(
                     onClick = { onAddToWhatsApp(true) },
                     enabled = ready,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = StudioColors.Emerald,
                         contentColor = StudioColors.OnEmerald,
@@ -953,7 +928,7 @@ private fun LibraryScreen(
                     Button(
                         onClick = { onAddToWhatsApp(false) },
                         enabled = ready,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = StudioColors.Emerald,
                             contentColor = StudioColors.OnEmerald,
@@ -983,8 +958,8 @@ private fun LibraryScreen(
                     OutlinedButton(
                         onClick = { onAddToWhatsApp(false) },
                         enabled = ready,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, StudioColors.Emerald.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, StudioColors.Emerald.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(44.dp)
@@ -1004,6 +979,27 @@ private fun LibraryScreen(
                     }
                 }
             }
+        }
+
+        // Compact pack readiness summary
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PackStatusCard(
+                title = "Animated",
+                subtitle = "${(3 - animatedCount).coerceAtLeast(0)} more needed",
+                count = animatedCount,
+                onAddClick = { onAddToWhatsApp(true) },
+                modifier = Modifier.weight(1f)
+            )
+            PackStatusCard(
+                title = "Static",
+                subtitle = "${(3 - staticCount).coerceAtLeast(0)} more needed",
+                count = staticCount,
+                onAddClick = { onAddToWhatsApp(false) },
+                modifier = Modifier.weight(1f)
+            )
         }
 
 

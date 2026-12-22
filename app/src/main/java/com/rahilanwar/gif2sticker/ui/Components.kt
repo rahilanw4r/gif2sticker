@@ -267,14 +267,11 @@ fun PackStatusCard(
     val ready = count >= 3
     val capped = count.coerceAtMost(30)
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (ready) StudioColors.EmeraldMuted.copy(alpha = 0.55f) else StudioColors.Surface,
-        border = BorderStroke(
-            1.dp,
-            if (ready) StudioColors.Emerald.copy(alpha = 0.45f) else StudioColors.Border
-        ),
+        border = if (ready) BorderStroke(1.dp, StudioColors.Emerald.copy(alpha = 0.35f)) else null,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = ready, onClick = onAddClick)
     ) {
         Column(

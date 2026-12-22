@@ -11,7 +11,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,9 +20,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -77,9 +76,12 @@ fun SettingsScreen(
     val versionName = remember(context) {
         runCatching {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1"
+            val raw = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1"
+            raw.substringBefore('-')
         }.getOrDefault("0.5.1")
     }
+
+    val stickerLabel = if (stickerCount == 1) "1 sticker" else "$stickerCount stickers"
 
     fun openUrl(url: String) {
         runCatching {
@@ -103,23 +105,24 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // Screen header
+        // Clean editorial header without redundant app bar
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
                     text = "Settings",
                     style = MaterialTheme.typography.headlineMedium,
                     color = StudioColors.Ink
                 )
-                // Compact app identity banner
+
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = StudioColors.Surface,
-                    border = BorderStroke(1.dp, StudioColors.BorderSubtle),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -130,33 +133,36 @@ fun SettingsScreen(
                             painter = painterResource(R.drawable.ic_logo),
                             contentDescription = "Gif2Sticker",
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, StudioColors.Border, RoundedCornerShape(10.dp))
+                                .size(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Spacer(Modifier.width(14.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "Gif2Sticker",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = StudioColors.Ink
+                                color = StudioColors.Ink,
+                                maxLines = 1
                             )
                             Text(
-                                text = "Local-first · $stickerCount stickers · $queueCount queued",
+                                text = "$stickerLabel · $queueCount queued",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = StudioColors.InkMuted
+                                color = StudioColors.InkMuted,
+                                maxLines = 1
                             )
                         }
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = StudioColors.SurfaceRaised,
-                            border = BorderStroke(1.dp, StudioColors.BorderSubtle)
+                            shape = CircleShape,
+                            color = StudioColors.SurfaceRaised
                         ) {
                             Text(
                                 text = "v$versionName",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = StudioColors.InkSecondary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -164,26 +170,15 @@ fun SettingsScreen(
             }
         }
 
-        // Section 1: About & Support (modeled after the clean grouped reference layout)
-        item(key = "about_support") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Section 1: About & Support
+        item(key = "about") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsSectionHeader("About & Support")
                 SettingsGroupCard {
                     SettingsRow(
-                        icon = StudioIcons.Coffee,
-                        iconTint = StudioColors.Amber,
-                        iconBg = StudioColors.AmberSurface,
-                        title = "Buy me a coffee",
-                        subtitle = "Support independent open-source development",
-                        trailingText = "Support",
-                        trailingTint = StudioColors.Amber,
-                        onClick = { openUrl(AppLinks.BUY_ME_A_COFFEE) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsRow(
                         icon = StudioIcons.Help,
                         title = "How to use",
-                        subtitle = "Quick 4-step guide to creating sticker packs",
+                        subtitle = "4-step guide to creating sticker packs",
                         trailingIcon = if (showGuide) StudioIcons.ChevronDown else StudioIcons.ChevronRight,
                         onClick = { showGuide = !showGuide }
                     )
@@ -196,73 +191,78 @@ fun SettingsScreen(
                     }
                     SettingsInsetDivider()
                     SettingsRow(
+                        icon = StudioIcons.Coffee,
+                        iconTint = StudioColors.Amber,
+                        iconBg = StudioColors.AmberSurface,
+                        title = "Buy me a coffee",
+                        subtitle = "buymeacoffee.com/rahilanwar",
+                        onClick = { openUrl(AppLinks.BUY_ME_A_COFFEE) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsRow(
                         icon = StudioIcons.Shield,
                         title = "Privacy policy",
-                        subtitle = "No accounts, ads, or tracking · view on GitHub",
+                        subtitle = "No accounts, ads, or tracking",
                         onClick = { openUrl(AppLinks.PRIVACY_POLICY) }
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.Code,
                         title = "Source code",
-                        subtitle = "Open-source on GitHub",
-                        trailingText = "GitHub",
+                        subtitle = "github.com/rahilanw4r/gif2sticker",
                         onClick = { openUrl(AppLinks.GITHUB_REPO) }
                     )
                 }
             }
         }
 
-        // Section 2: Community & Developer
+        // Section 2: Community (handles in subtitles so titles never truncate)
         item(key = "community") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsSectionHeader("Community & Feedback")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsSectionHeader("Community")
                 SettingsGroupCard {
                     SettingsRow(
-                        icon = StudioIcons.Send,
+                        icon = Icons.Default.Share,
                         iconTint = StudioColors.Emerald,
                         iconBg = StudioColors.EmeraldMuted,
+                        title = "WhatsApp channel",
+                        subtitle = "Community sticker drops & updates",
+                        onClick = { openUrl(AppLinks.WHATSAPP_CHANNEL) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsRow(
+                        icon = StudioIcons.Send,
                         title = "Official announcements",
-                        subtitle = "Release updates & changelogs",
-                        trailingText = "BootScreenChats",
+                        subtitle = "t.me/BootScreenChats",
                         onClick = { openUrl(AppLinks.TELEGRAM_ANNOUNCEMENTS) }
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.MessageCircle,
                         title = "Suggestions & feedback",
-                        subtitle = "Share ideas or ask for help",
-                        trailingText = "BootScreenLabsChat",
+                        subtitle = "t.me/BootScreenLabsChat",
                         onClick = { openUrl(AppLinks.TELEGRAM_FEEDBACK) }
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.User,
                         title = "Developer",
-                        subtitle = "Rahil Anwar",
-                        trailingText = "@RahilAnw4r",
+                        subtitle = "Rahil Anwar · t.me/RahilAnw4r",
                         onClick = { openUrl(AppLinks.TELEGRAM_DEVELOPER) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsRow(
-                        icon = Icons.Default.Share,
-                        title = "WhatsApp channel",
-                        subtitle = "Community sticker drops & updates",
-                        onClick = { openUrl(AppLinks.WHATSAPP_CHANNEL) }
                     )
                 }
             }
         }
 
-        // Section 3: App Actions
-        item(key = "actions") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SettingsSectionHeader("More")
+        // Section 3: Feedback & Sharing
+        item(key = "more") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsSectionHeader("App")
                 SettingsGroupCard {
                     SettingsRow(
                         icon = Icons.Default.Share,
                         title = "Share Gif2Sticker",
-                        subtitle = "Send the GitHub link to a friend",
+                        subtitle = "Send the download link to a friend",
                         onClick = ::shareApp
                     )
                     SettingsInsetDivider()
@@ -276,12 +276,12 @@ fun SettingsScreen(
             }
         }
 
-        // Quiet footer
+        // Minimal footer
         item(key = "footer") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 18.dp),
+                    .padding(top = 4.dp, bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -291,9 +291,9 @@ fun SettingsScreen(
                     color = StudioColors.InkMuted
                 )
                 Text(
-                    text = "Made by Rahil Anwar · MIT License",
+                    text = "Rahil Anwar · MIT License",
                     style = MaterialTheme.typography.bodySmall,
-                    color = StudioColors.InkMuted.copy(alpha = 0.7f)
+                    color = StudioColors.InkMuted.copy(alpha = 0.65f)
                 )
             }
         }
@@ -304,11 +304,11 @@ fun SettingsScreen(
 private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge.copy(
+        style = MaterialTheme.typography.labelMedium.copy(
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.1.sp
+            letterSpacing = 0.2.sp
         ),
-        color = StudioColors.Amber,
+        color = StudioColors.InkMuted,
         modifier = Modifier.padding(start = 6.dp)
     )
 }
@@ -316,9 +316,8 @@ private fun SettingsSectionHeader(title: String) {
 @Composable
 private fun SettingsGroupCard(content: @Composable () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = StudioColors.Surface,
-        border = BorderStroke(1.dp, StudioColors.BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -331,7 +330,7 @@ private fun SettingsGroupCard(content: @Composable () -> Unit) {
 private fun SettingsInsetDivider() {
     HorizontalDivider(
         color = StudioColors.BorderSubtle,
-        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+        modifier = Modifier.padding(start = 66.dp, end = 16.dp)
     )
 }
 
@@ -340,8 +339,6 @@ private fun SettingsRow(
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
-    trailingText: String? = null,
-    trailingTint: Color = StudioColors.InkMuted,
     iconTint: Color = StudioColors.InkSecondary,
     iconBg: Color = StudioColors.SurfaceRaised,
     trailingIcon: ImageVector = StudioIcons.ChevronRight,
@@ -356,10 +353,9 @@ private fun SettingsRow(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(36.dp)
                 .clip(CircleShape)
-                .background(iconBg)
-                .border(1.dp, StudioColors.BorderSubtle, CircleShape),
+                .background(iconBg),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -389,29 +385,16 @@ private fun SettingsRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = StudioColors.InkMuted,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        if (!trailingText.isNullOrBlank()) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = trailingText,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontWeight = FontWeight.Medium,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = trailingTint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Icon(
             imageVector = trailingIcon,
             contentDescription = null,
-            tint = StudioColors.InkMuted.copy(alpha = 0.7f),
+            tint = StudioColors.InkMuted.copy(alpha = 0.65f),
             modifier = Modifier.size(16.dp)
         )
     }
@@ -422,14 +405,14 @@ fun HowToUseContent(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 18.dp, end = 18.dp, bottom = 14.dp, top = 2.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp, top = 2.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         val steps = listOf(
-            "1" to ("Paste a link or import" to "Drop any public X post link, direct .gif URL, or import GIFs, videos, and photos from your device."),
-            "2" to ("Convert or customize" to "Tap Make for one-tap conversion, or tap any queued item to trim (up to 10s), choose Fit/Crop, or tune quality."),
-            "3" to ("Build a pack (3–30)" to "WhatsApp packs need at least 3 animated or 3 static stickers. Keep all your favorites in Library."),
-            "4" to ("Add to WhatsApp" to "Open Library and tap the emerald Add pack button, or tap any sticker to preview, share, or save as WebP.")
+            "1" to ("Paste a link or import" to "Drop an X post link, direct .gif URL, or import from your device."),
+            "2" to ("Convert or customize" to "Tap Make, or tap any queued clip to trim, frame, or tune quality."),
+            "3" to ("Collect 3 or more" to "WhatsApp packs need at least 3 animated or 3 static stickers."),
+            "4" to ("Add to WhatsApp" to "Open Library and tap Add to WhatsApp at the top.")
         )
         steps.forEach { (num, pair) ->
             val (heading, desc) = pair
@@ -442,8 +425,7 @@ fun HowToUseContent(modifier: Modifier = Modifier) {
                         .padding(top = 1.dp)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(StudioColors.SurfaceRaised)
-                        .border(1.dp, StudioColors.Border, CircleShape),
+                        .background(StudioColors.EmeraldMuted),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -473,62 +455,51 @@ fun HowToUseContent(modifier: Modifier = Modifier) {
 }
 
 /**
- * Tasteful, compact Buy me a coffee card placed at the very bottom of Studio.
+ * Minimal, centered Buy me a coffee pill link placed quietly at the bottom of Studio.
  */
 @Composable
-fun SupportCoffeeCard(
+fun SupportCoffeeLink(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = StudioColors.Surface,
-        border = BorderStroke(1.dp, StudioColors.BorderSubtle),
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            shape = CircleShape,
+            color = StudioColors.Surface,
+            border = BorderStroke(1.dp, StudioColors.BorderSubtle),
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(StudioColors.AmberSurface)
-                    .border(1.dp, StudioColors.Amber.copy(alpha = 0.25f), CircleShape),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
                     imageVector = StudioIcons.Coffee,
                     contentDescription = null,
                     tint = StudioColors.Amber,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = "Enjoying Gif2Sticker?",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = StudioColors.Ink
+                    modifier = Modifier.size(15.dp)
                 )
                 Text(
-                    text = "Buy me a coffee · keeps the app free & ad-free",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StudioColors.InkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = "Buy me a coffee",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Medium
+                    ),
+                    color = StudioColors.InkSecondary,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = StudioIcons.ArrowUpRight,
+                    contentDescription = null,
+                    tint = StudioColors.InkMuted,
+                    modifier = Modifier.size(13.dp)
                 )
             }
-            Icon(
-                imageVector = StudioIcons.ArrowUpRight,
-                contentDescription = null,
-                tint = StudioColors.Amber,
-                modifier = Modifier.size(16.dp)
-            )
         }
     }
 }
