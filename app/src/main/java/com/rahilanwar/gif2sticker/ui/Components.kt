@@ -325,7 +325,7 @@ fun PackStatusCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = if (ready) "Add to WhatsApp" else subtitle,
+                    text = if (ready) "Ready to add" else subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (ready) StudioColors.Emerald else StudioColors.InkMuted
                 )
