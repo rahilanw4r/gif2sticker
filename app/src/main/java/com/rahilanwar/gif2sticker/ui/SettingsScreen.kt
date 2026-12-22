@@ -55,12 +55,12 @@ import com.rahilanwar.gif2sticker.ui.theme.StudioColors
 
 object AppLinks {
     const val BUY_ME_A_COFFEE = "https://buymeacoffee.com/rahilanwar"
-    const val TELEGRAM_ANNOUNCEMENTS = "https://t.me/BootScreenChats"
+    const val TELEGRAM_ANNOUNCEMENTS = "https://t.me/BootScreenLabs"
     const val TELEGRAM_FEEDBACK = "https://t.me/BootScreenLabsChat"
     const val TELEGRAM_DEVELOPER = "https://t.me/RahilAnw4r"
-    const val PRIVACY_POLICY = "https://github.com/rahilanw4r/gif2sticker/blob/main/PRIVACY.md"
+    const val PRIVACY_POLICY = "https://rahilanw4r.github.io/gif2sticker/privacy.html"
     const val GITHUB_REPO = "https://github.com/rahilanw4r/gif2sticker"
-    const val GITHUB_ISSUES = "https://github.com/rahilanw4r/gif2sticker/issues"
+    const val GITHUB_RELEASES = "https://github.com/rahilanw4r/gif2sticker/releases/latest"
     const val WHATSAPP_CHANNEL = "https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L"
 }
 
@@ -76,9 +76,9 @@ fun SettingsScreen(
     val versionName = remember(context) {
         runCatching {
             @Suppress("DEPRECATION")
-            val raw = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.1"
+            val raw = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.6.0"
             raw.substringBefore('-')
-        }.getOrDefault("0.5.1")
+        }.getOrDefault("0.6.0")
     }
 
     val stickerLabel = if (stickerCount == 1) "1 sticker" else "$stickerCount stickers"
@@ -96,7 +96,7 @@ fun SettingsScreen(
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Turn X GIFs, videos & photos into smooth WhatsApp stickers with Gif2Sticker: ${AppLinks.GITHUB_REPO}"
+                "Turn X GIFs, videos & photos into smooth WhatsApp stickers with Gif2Sticker — free & ad-free: ${AppLinks.GITHUB_RELEASES}"
             )
         }
         runCatching {
@@ -195,14 +195,14 @@ fun SettingsScreen(
                         iconTint = StudioColors.Amber,
                         iconBg = StudioColors.AmberSurface,
                         title = "Buy me a coffee",
-                        subtitle = "buymeacoffee.com/rahilanwar",
+                        subtitle = "Built solo late at night — keeps it free & ad-free",
                         onClick = { openUrl(AppLinks.BUY_ME_A_COFFEE) }
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.Shield,
                         title = "Privacy policy",
-                        subtitle = "No accounts, ads, or tracking",
+                        subtitle = "No accounts, ads, or tracking · web page",
                         onClick = { openUrl(AppLinks.PRIVACY_POLICY) }
                     )
                     SettingsInsetDivider()
@@ -226,14 +226,14 @@ fun SettingsScreen(
                         iconTint = StudioColors.Emerald,
                         iconBg = StudioColors.EmeraldMuted,
                         title = "WhatsApp channel",
-                        subtitle = "Community sticker drops & updates",
+                        subtitle = "Add ready-made stickers to your chats",
                         onClick = { openUrl(AppLinks.WHATSAPP_CHANNEL) }
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.Send,
                         title = "Official announcements",
-                        subtitle = "t.me/BootScreenChats",
+                        subtitle = "t.me/BootScreenLabs",
                         onClick = { openUrl(AppLinks.TELEGRAM_ANNOUNCEMENTS) }
                     )
                     SettingsInsetDivider()
@@ -262,15 +262,15 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = Icons.Default.Share,
                         title = "Share Gif2Sticker",
-                        subtitle = "Send the download link to a friend",
+                        subtitle = "Share the GitHub Releases APK link",
                         onClick = ::shareApp
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.Bug,
                         title = "Report a bug",
-                        subtitle = "Open an issue on GitHub",
-                        onClick = { openUrl(AppLinks.GITHUB_ISSUES) }
+                        subtitle = "Message Rahil on t.me/RahilAnw4r",
+                        onClick = { openUrl(AppLinks.TELEGRAM_DEVELOPER) }
                     )
                 }
             }
@@ -410,7 +410,7 @@ fun HowToUseContent(modifier: Modifier = Modifier) {
     ) {
         val steps = listOf(
             "1" to ("Paste a link or import" to "Drop an X post link, direct .gif URL, or import from your device."),
-            "2" to ("Convert or customize" to "Tap Make, or tap any queued clip to trim, frame, or tune quality."),
+            "2" to ("Save or convert" to "Tap the download icon to save the GIF to Files, or tap Make to convert it into a WhatsApp sticker."),
             "3" to ("Collect 3 or more" to "WhatsApp packs need at least 3 animated or 3 static stickers."),
             "4" to ("Add to WhatsApp" to "Open Library and tap Add to WhatsApp at the top.")
         )
@@ -462,10 +462,16 @@ fun SupportCoffeeLink(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
         modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Text(
+            text = "Built solo, free forever — no ads, no tracking.",
+            style = MaterialTheme.typography.bodySmall,
+            color = StudioColors.InkMuted
+        )
         Surface(
             shape = CircleShape,
             color = StudioColors.Surface,

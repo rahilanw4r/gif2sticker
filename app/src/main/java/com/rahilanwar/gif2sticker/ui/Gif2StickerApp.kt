@@ -110,7 +110,6 @@ fun Gif2StickerApp(
     var urlInput by remember { mutableStateOf("") }
     var banner by remember { mutableStateOf<StatusBannerState?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var editingMedia by remember { mutableStateOf<MediaItem?>(null) }
     var previewSticker by remember { mutableStateOf<StickerItem?>(null) }
 
     val scope = rememberCoroutineScope()
@@ -185,7 +184,6 @@ fun Gif2StickerApp(
             }.onSuccess { sticker ->
                 stickers.clear()
                 stickers.addAll(withContext(Dispatchers.IO) { loadStickers() })
-                editingMedia = null
                 banner = StatusBannerState(
                     "Saved ${if (sticker.animated) "animated" else "static"} sticker (${MediaInspector.formatBytes(sticker.size)}).",
                     BannerKind.SUCCESS
@@ -289,7 +287,14 @@ fun Gif2StickerApp(
                     banner = banner,
                     onDismissBanner = { banner = null },
                     busy = busy,
-                    onEditMedia = { editingMedia = it },
+                    onSaveMedia = { item ->
+                        val ext = MediaInspector.extensionForMime(item.mimeType)
+                        val safeBase = item.name.substringBeforeLast('.')
+                            .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
+                            .take(40)
+                            .ifBlank { "media" }
+                        exportFile(item.path, "$safeBase.$ext", item.mimeType)
+                    },
                     onQuickConvert = { runConversion(it) },
                     onDeleteMedia = { item ->
                         deleteMedia(item)
@@ -312,21 +317,6 @@ fun Gif2StickerApp(
                 )
             }
         }
-    }
-
-    editingMedia?.let { item ->
-        StickerEditorSheet(
-            item = item,
-            busy = busy,
-            onConvert = { opts -> runConversion(item, opts) },
-            onSaveOriginal = {
-                val ext = MediaInspector.extensionForMime(item.mimeType)
-                val safeBase = item.name.substringBeforeLast('.').replace(Regex("""[^A-Za-z0-9._-]"""), "_").take(40)
-                    .ifBlank { "media" }
-                exportFile(item.path, "$safeBase.$ext", item.mimeType)
-            },
-            onDismiss = { if (!busy) editingMedia = null }
-        )
     }
 
     previewSticker?.let { item ->
@@ -506,7 +496,7 @@ private fun StudioScreen(
     banner: StatusBannerState?,
     onDismissBanner: () -> Unit,
     busy: Boolean,
-    onEditMedia: (MediaItem) -> Unit,
+    onSaveMedia: (MediaItem) -> Unit,
     onQuickConvert: (MediaItem) -> Unit,
     onDeleteMedia: (MediaItem) -> Unit,
     onBuyMeACoffee: () -> Unit
@@ -732,7 +722,7 @@ private fun StudioScreen(
                 MediaQueueCard(
                     item = item,
                     busy = busy,
-                    onEdit = { onEditMedia(item) },
+                    onSave = { onSaveMedia(item) },
                     onConvert = { onQuickConvert(item) },
                     onDelete = { onDeleteMedia(item) }
                 )
@@ -752,18 +742,14 @@ private fun StudioScreen(
 private fun MediaQueueCard(
     item: MediaItem,
     busy: Boolean,
-    onEdit: () -> Unit,
+    onSave: () -> Unit,
     onConvert: () -> Unit,
     onDelete: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = StudioColors.Surface,
-        border = BorderStroke(1.dp, StudioColors.BorderSubtle),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = !busy, onClick = onEdit)
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -775,7 +761,7 @@ private fun MediaQueueCard(
                 path = item.path,
                 isVideo = item.isVideo,
                 contentDescription = item.name,
-                modifier = Modifier.size(60.dp)
+                modifier = Modifier.size(58.dp)
             )
             Spacer(Modifier.width(12.dp))
             Column(
@@ -802,13 +788,13 @@ private fun MediaQueueCard(
                 }
             }
             IconButton(
-                onClick = onEdit,
+                onClick = onSave,
                 enabled = !busy,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    imageVector = StudioIcons.Sliders,
-                    contentDescription = "Edit options",
+                    imageVector = StudioIcons.Download,
+                    contentDescription = "Save ${item.formatLabel}",
                     tint = StudioColors.InkSecondary,
                     modifier = Modifier.size(18.dp)
                 )

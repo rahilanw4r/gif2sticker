@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — Gif2Sticker</title>
+  <meta name="description" content="Privacy policy for Gif2Sticker, a local-first Android app for converting GIFs, videos, and photos into WhatsApp stickers." />
+  <style>
+    :root {
+      --bg: #0b0c0e;
+      --surface: #131518;
+      --border: #22262d;
+      --ink: #f3f4f6;
+      --muted: #9ea5b0;
+      --subtle: #6b7280;
+      --emerald: #2ec971;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 48px 20px 64px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 36px;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .nav-link {
+      color: var(--emerald);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    h1 {
+      font-size: 32px;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+      margin: 0 0 8px;
+    }
+    .meta {
+      color: var(--subtle);
+      font-size: 14px;
+      margin: 0 0 28px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      font-size: 16px;
+      letter-spacing: -0.01em;
+      margin: 0 0 10px;
+      color: var(--ink);
+    }
+    p, li {
+      color: var(--muted);
+      font-size: 14.5px;
+      margin: 0 0 10px;
+    }
+    p:last-child, ul:last-child { margin-bottom: 0; }
+    ul {
+      padding-left: 18px;
+      margin: 8px 0 10px;
+    }
+    li { margin-bottom: 6px; }
+    code {
+      background: #1b1e23;
+      color: var(--ink);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    a {
+      color: var(--emerald);
+      text-decoration: none;
+    }
+    a:hover { text-decoration: underline; }
+    footer {
+      margin-top: 32px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--subtle);
+      font-size: 13px;
+    }
+    .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <a class="brand" href="./">
+        <span class="mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 108 108" fill="none">
+            <path d="M28 16 H70 A14 14 0 0 1 84 30 V58 L58 84 H28 A14 14 0 0 1 14 70 V30 A14 14 0 0 1 28 16 Z" fill="#F3F4F6"/>
+            <path d="M37 36 L60 50 L37 64 Z" fill="#131518"/>
+            <path d="M58 84 V68 A10 10 0 0 1 68 58 H84 Z" fill="#2EC971"/>
+          </svg>
+        </span>
+        Gif2Sticker
+      </a>
+      <a class="nav-link" href="https://github.com/rahilanw4r/gif2sticker/releases/latest">Download APK →</a>
+    </header>
+
+    <h1>Privacy Policy</h1>
+    <p class="meta">Last updated: December 22, 2026</p>
+
+    <section class="card">
+      <p>
+        Gif2Sticker is a local-first, open-source Android app. It does not require an account,
+        contains no ads or analytics, and does not operate any backend server that collects or
+        stores your personal information or media.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>Information stored on your device</h2>
+      <p>The app stores only what is needed to work locally:</p>
+      <ul>
+        <li>Media files you explicitly import or download.</li>
+        <li>WebP stickers you create.</li>
+        <li>A local library index containing file names, file paths, and media types.</li>
+      </ul>
+      <p>Everything stays in private app storage. You can delete items inside the app, and uninstalling removes all app data.</p>
+    </section>
+
+    <section class="card">
+      <h2>X post downloads &amp; third-party services</h2>
+      <p>If you choose to download media from a public X post link:</p>
+      <ul>
+        <li>The post ID is sent to <code>api.fxtwitter.com</code> (or <code>api.vxtwitter.com</code> as a backup) to locate public media URLs.</li>
+        <li>Your device downloads the media directly from the returned host (such as <code>video.twimg.com</code> or <code>pbs.twimg.com</code>).</li>
+        <li>Those third-party services may receive standard connection metadata such as your IP address and user-agent, governed by their own privacy policies.</li>
+      </ul>
+      <p>X downloading is optional. Importing and converting local files never contacts these services.</p>
+    </section>
+
+    <section class="card">
+      <h2>Media access, sharing &amp; permissions</h2>
+      <ul>
+        <li><strong>File picker:</strong> Gif2Sticker uses Android's system document picker and can access only the files you select.</li>
+        <li><strong>Save to Files:</strong> When you tap Save on a GIF or sticker, Android's system save dialog writes only to the location you choose.</li>
+        <li><strong>Sharing &amp; WhatsApp:</strong> Files are shared only with the app you explicitly select (such as WhatsApp when adding a sticker pack).</li>
+        <li><strong>Internet permission:</strong> Used strictly to resolve and download media links you paste. Sticker conversion runs completely offline on your device.</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>Contact</h2>
+      <p>
+        Questions or bug reports? Reach the developer on Telegram at
+        <a href="https://t.me/RahilAnw4r">@RahilAnw4r</a>, join announcements at
+        <a href="https://t.me/BootScreenLabs">t.me/BootScreenLabs</a>, or share feedback at
+        <a href="https://t.me/BootScreenLabsChat">t.me/BootScreenLabsChat</a>.
+      </p>
+    </section>
+
+    <footer>
+      <span>Made by Rahil Anwar · MIT License</span>
+      <div class="links">
+        <a href="./">Home</a>
+        <a href="https://github.com/rahilanw4r/gif2sticker">GitHub</a>
+        <a href="https://buymeacoffee.com/rahilanwar">Buy me a coffee</a>
+      </div>
+    </footer>
+  </main>
+</body>
+</html>
