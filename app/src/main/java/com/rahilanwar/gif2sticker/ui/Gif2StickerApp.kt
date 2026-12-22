@@ -112,7 +112,6 @@ fun Gif2StickerApp(
     var busy by remember { mutableStateOf(false) }
     var editingMedia by remember { mutableStateOf<MediaItem?>(null) }
     var previewSticker by remember { mutableStateOf<StickerItem?>(null) }
-    var showAbout by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -236,11 +235,22 @@ fun Gif2StickerApp(
         }
     }
 
+    fun openUrl(url: String, errorToast: String = "No app could open this link.") {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(context, errorToast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     Scaffold(
         containerColor = StudioColors.Canvas,
         contentColor = StudioColors.Ink,
         topBar = {
-            StudioTopBar(onInfoClick = { showAbout = true })
+            StudioTopBar(
+                showSettingsAction = tab != 2,
+                onSettingsClick = { tab = 2 }
+            )
         },
         bottomBar = {
             StudioBottomBar(
@@ -257,8 +267,8 @@ fun Gif2StickerApp(
                 .padding(padding),
             label = "tabTransition"
         ) { currentTab ->
-            if (currentTab == 0) {
-                StudioScreen(
+            when (currentTab) {
+                0 -> StudioScreen(
                     urlInput = urlInput,
                     onUrlChange = { urlInput = it },
                     onPaste = {
@@ -282,25 +292,21 @@ fun Gif2StickerApp(
                     onDeleteMedia = { item ->
                         deleteMedia(item)
                         media.remove(item)
-                    }
+                    },
+                    onBuyMeACoffee = { openUrl(AppLinks.BUY_ME_A_COFFEE) }
                 )
-            } else {
-                LibraryScreen(
+                1 -> LibraryScreen(
                     stickers = stickers,
                     filter = filter,
                     onFilterChange = { filter = it },
                     onAddToWhatsApp = addToWhatsApp,
                     onPreviewSticker = { previewSticker = it },
                     onGoToStudio = { tab = 0 },
-                    onOpenChannel = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L"))
-                            )
-                        }.onFailure {
-                            Toast.makeText(context, "Could not open WhatsApp channel.", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                    onOpenChannel = { openUrl(AppLinks.WHATSAPP_CHANNEL, "Could not open WhatsApp channel.") }
+                )
+                else -> SettingsScreen(
+                    stickerCount = stickers.size,
+                    queueCount = media.size
                 )
             }
         }
@@ -338,26 +344,25 @@ fun Gif2StickerApp(
             onDismiss = { previewSticker = null }
         )
     }
-
-    if (showAbout) {
-        AboutGif2StickerDialog(onDismiss = { showAbout = false })
-    }
 }
 
 @Composable
-private fun StudioTopBar(onInfoClick: () -> Unit) {
+private fun StudioTopBar(
+    showSettingsAction: Boolean,
+    onSettingsClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Image(
             painter = painterResource(R.drawable.ic_logo),
             contentDescription = "Gif2Sticker logo",
             modifier = Modifier
-                .size(34.dp)
+                .size(32.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .border(1.dp, StudioColors.Border, RoundedCornerShape(8.dp))
         )
@@ -368,16 +373,18 @@ private fun StudioTopBar(onInfoClick: () -> Unit) {
             color = StudioColors.Ink
         )
         Spacer(Modifier.weight(1f))
-        IconButton(
-            onClick = onInfoClick,
-            modifier = Modifier.size(36.dp)
-        ) {
-            Icon(
-                imageVector = StudioIcons.Info,
-                contentDescription = "About Gif2Sticker",
-                tint = StudioColors.InkSecondary,
-                modifier = Modifier.size(20.dp)
-            )
+        if (showSettingsAction) {
+            IconButton(
+                onClick = onSettingsClick,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = StudioIcons.Settings,
+                    contentDescription = "Settings",
+                    tint = StudioColors.InkSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -388,35 +395,50 @@ private fun StudioBottomBar(
     stickerCount: Int,
     onSelectTab: (Int) -> Unit
 ) {
-    Column(
-        Modifier
+    Box(
+        modifier = Modifier
             .fillMaxWidth()
             .background(StudioColors.Canvas)
             .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        HorizontalDivider(color = StudioColors.BorderSubtle)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = StudioColors.Surface,
+            border = BorderStroke(1.dp, StudioColors.Border),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            BottomTabItem(
-                label = "Studio",
-                icon = StudioIcons.Sticker,
-                selected = selectedTab == 0,
-                badge = null,
-                onClick = { onSelectTab(0) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                label = "Library",
-                icon = StudioIcons.Grid,
-                selected = selectedTab == 1,
-                badge = stickerCount.takeIf { it > 0 }?.toString(),
-                onClick = { onSelectTab(1) },
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                BottomTabItem(
+                    label = "Studio",
+                    icon = StudioIcons.Sticker,
+                    selected = selectedTab == 0,
+                    badge = null,
+                    onClick = { onSelectTab(0) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomTabItem(
+                    label = "Library",
+                    icon = StudioIcons.Grid,
+                    selected = selectedTab == 1,
+                    badge = stickerCount.takeIf { it > 0 }?.toString(),
+                    onClick = { onSelectTab(1) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomTabItem(
+                    label = "Settings",
+                    icon = StudioIcons.Settings,
+                    selected = selectedTab == 2,
+                    badge = null,
+                    onClick = { onSelectTab(2) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -430,38 +452,44 @@ private fun BottomTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected) StudioColors.SurfaceRaised else Color.Transparent
-    val fg = if (selected) StudioColors.Ink else StudioColors.InkMuted
+    val bg = if (selected) StudioColors.EmeraldMuted else Color.Transparent
+    val fg = if (selected) StudioColors.Emerald else StudioColors.InkMuted
     Row(
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(42.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(bg)
             .clickable(onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(text = label, style = MaterialTheme.typography.labelLarge, color = fg)
+        Icon(imageVector = icon, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = fg,
+            maxLines = 1
+        )
         if (badge != null) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (selected) StudioColors.SurfaceHover else StudioColors.SurfaceRaised)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .background(if (selected) StudioColors.Emerald.copy(alpha = 0.2f) else StudioColors.SurfaceRaised)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = badge,
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (selected) StudioColors.Ink else StudioColors.InkSecondary
+                    color = if (selected) StudioColors.Emerald else StudioColors.InkSecondary
                 )
             }
         }
     }
 }
+
 
 @Composable
 private fun StudioScreen(
@@ -478,8 +506,10 @@ private fun StudioScreen(
     busy: Boolean,
     onEditMedia: (MediaItem) -> Unit,
     onQuickConvert: (MediaItem) -> Unit,
-    onDeleteMedia: (MediaItem) -> Unit
+    onDeleteMedia: (MediaItem) -> Unit,
+    onBuyMeACoffee: () -> Unit
 ) {
+    var showQuickGuide by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
@@ -660,8 +690,41 @@ private fun StudioScreen(
                 EmptyStateView(
                     icon = StudioIcons.Film,
                     title = "No media queued yet",
-                    description = "Fetch a GIF or clip from X above, or import photos, GIFs, and videos from your device."
+                    description = "Fetch a GIF or clip from X above, or import photos, GIFs, and videos from your device.",
+                    action = {
+                        TextButton(
+                            onClick = { showQuickGuide = !showQuickGuide },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = StudioIcons.Help,
+                                contentDescription = null,
+                                tint = StudioColors.InkSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (showQuickGuide) "Hide guide" else "How to use",
+                                color = StudioColors.InkSecondary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 )
+            }
+            if (showQuickGuide) {
+                item(key = "quick_guide") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = StudioColors.Surface,
+                        border = BorderStroke(1.dp, StudioColors.BorderSubtle),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(top = 14.dp)) {
+                            HowToUseContent()
+                        }
+                    }
+                }
             }
         } else {
             items(media, key = { it.path }) { item ->
@@ -673,7 +736,13 @@ private fun StudioScreen(
                     onDelete = { onDeleteMedia(item) }
                 )
             }
-            item { Spacer(Modifier.height(12.dp)) }
+        }
+
+        // Last item on the home screen: tasteful Buy me a coffee support card.
+        item(key = "coffee_footer") {
+            Column(modifier = Modifier.padding(top = 6.dp, bottom = 10.dp)) {
+                SupportCoffeeCard(onClick = onBuyMeACoffee)
+            }
         }
     }
 }
