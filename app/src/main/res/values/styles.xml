@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Gif2Sticker" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Gif2Sticker" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#79B8FF</item>
+        <item name="android:colorAccent">#32C978</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:statusBarColor">#101318</item>
-        <item name="android:navigationBarColor">#101318</item>
-        <item name="android:windowBackground">#101318</item>
+        <item name="android:statusBarColor">#0C0D0F</item>
+        <item name="android:navigationBarColor">#0C0D0F</item>
+        <item name="android:windowBackground">#0C0D0F</item>
     </style>
     <style name="Theme.Gif2Sticker.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
