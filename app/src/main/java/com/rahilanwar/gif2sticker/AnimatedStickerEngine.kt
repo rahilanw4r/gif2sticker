@@ -329,7 +329,8 @@ object AnimatedStickerEngine {
         runCatching {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(file.absolutePath)
+                runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
+                    .onFailure { retriever.setDataSource(file.absolutePath) }
                 val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
                 if (duration > 0L) return duration.toInt()
@@ -341,7 +342,8 @@ object AnimatedStickerEngine {
         runCatching {
             val extractor = MediaExtractor()
             try {
-                extractor.setDataSource(file.absolutePath)
+                runCatching { java.io.FileInputStream(file).use { extractor.setDataSource(it.fd) } }
+                    .onFailure { extractor.setDataSource(file.absolutePath) }
                 for (index in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(index)
                     val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
@@ -526,7 +528,8 @@ object AnimatedStickerEngine {
         try {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(file.absolutePath)
+                runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
+                    .onFailure { retriever.setDataSource(file.absolutePath) }
                 val count = minOf(maxFrames, maxOf(2, durationMs * VIDEO_FPS / 1_000))
                 var last: Bitmap? = null
                 val startUs = startMs.toLong() * 1_000L
@@ -582,7 +585,8 @@ object AnimatedStickerEngine {
         var decoder: MediaCodec? = null
         val frames = ArrayList<TimedFrame>()
         try {
-            extractor.setDataSource(file.absolutePath)
+            runCatching { java.io.FileInputStream(file).use { extractor.setDataSource(it.fd) } }
+                .onFailure { extractor.setDataSource(file.absolutePath) }
             var track = -1
             var format: MediaFormat? = null
             for (index in 0 until extractor.trackCount) {

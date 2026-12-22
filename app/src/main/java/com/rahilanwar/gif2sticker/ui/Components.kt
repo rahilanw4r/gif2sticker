@@ -221,6 +221,8 @@ fun StatusBanner(
                         text = state.message,
                         style = MaterialTheme.typography.bodySmall,
                         color = fg,
+                        maxLines = 4,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (!state.busy) {

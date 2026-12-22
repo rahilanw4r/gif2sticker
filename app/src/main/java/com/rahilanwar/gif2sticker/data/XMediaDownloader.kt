@@ -10,10 +10,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
+
+data class Mp4ContainerInfo(
+    val hasFtyp: Boolean = false,
+    val hasMoov: Boolean = false,
+    val hasMdat: Boolean = false,
+    val mdatSize: Long = 0L,
+    val hasVideoHeader: Boolean = false,
+    val hasSampleTable: Boolean = false,
+    val handlerType: String = "",
+    val sampleEntry: String = "",
+    val boxSummary: String = ""
+) {
+    val hasValidVideoStructure: Boolean
+        get() = hasFtyp && hasMoov && hasMdat && mdatSize > 0L && hasSampleTable &&
+            (hasVideoHeader || handlerType.equals("vide", ignoreCase = true))
+}
 
 /**
  * Downloads media from public X posts (via FxTwitter with VXTwitter fallback)
@@ -41,10 +58,11 @@ class XMediaDownloader(
             downloadXPost(url, tweetId, onStatus)
         } else if (XMediaResolver.isDirectMediaUrl(url)) {
             onStatus("Downloading direct media…")
-            val isGif = url.substringBefore('?').endsWith(".gif", ignoreCase = true)
-            val isVideo = url.substringBefore('?').substringAfterLast('.').lowercase() in setOf("mp4", "webm", "mov", "m4v")
+            val pathNoQuery = url.substringBefore('?').substringBefore('#')
+            val isGif = pathNoQuery.endsWith(".gif", ignoreCase = true)
+            val isVideo = pathNoQuery.substringAfterLast('.').lowercase() in setOf("mp4", "webm", "mov", "m4v")
             val candidate = XMediaCandidate(url = url, isGif = isGif, isVideo = isVideo || isGif, mediaGroup = "direct")
-            val fileNameHint = url.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+            val fileNameHint = pathNoQuery.substringAfterLast('/').substringBeforeLast('.')
                 .take(40).ifBlank { "media" }
             val item = downloadMediaFile(
                 labelId = fileNameHint,
@@ -65,10 +83,10 @@ class XMediaDownloader(
         id: String,
         onStatus: (String) -> Unit
     ): List<MediaItem> {
-        val errors = ArrayList<String>()
+        val errors = LinkedHashSet<String>()
+        val attemptedUrls = HashSet<String>()
 
-        // 1. Try FxTwitter v2 and v1 endpoints independently so if v2 returns
-        //    a broken CDN variant we still attempt v1 before falling back.
+        // 1. Try FxTwitter v2 and v1 endpoints independently.
         val fxEndpoints = listOf(
             "https://api.fxtwitter.com/2/status/$id",
             "https://api.fxtwitter.com/status/$id"
@@ -79,16 +97,16 @@ class XMediaDownloader(
                 val payload = fetchJsonPayload(endpoint, connectTimeoutMs = 12_000, readTimeoutMs = 18_000)
                 val apiCode = payload.optInt("code", 200)
                 if (apiCode !in 200..299) {
-                    errors += "FxTwitter code $apiCode: ${payload.optString("message", "unavailable")}"
+                    errors += "FxTwitter returned code $apiCode: ${payload.optString("message", "unavailable")}"
                     continue
                 }
-                val items = downloadFromPayload(id, payload, onStatus)
+                val items = downloadFromPayload(id, payload, attemptedUrls, onStatus)
                 if (items.isNotEmpty()) {
                     libraryStore.addMedia(items)
                     return items
                 }
             } catch (error: Exception) {
-                errors += "FxTwitter: ${error.message ?: error.javaClass.simpleName}"
+                errors += (error.message ?: error.javaClass.simpleName)
             }
         }
 
@@ -103,26 +121,26 @@ class XMediaDownloader(
             try {
                 onStatus("Trying backup provider…")
                 val payload = fetchJsonPayload(endpoint, connectTimeoutMs = 8_000, readTimeoutMs = 12_000)
-                val items = downloadFromPayload(id, payload, onStatus)
+                val items = downloadFromPayload(id, payload, attemptedUrls, onStatus)
                 if (items.isNotEmpty()) {
                     libraryStore.addMedia(items)
                     return items
                 }
             } catch (error: Exception) {
-                errors += "VXTwitter: ${error.message ?: error.javaClass.simpleName}"
+                errors += (error.message ?: error.javaClass.simpleName)
             }
         }
 
         throw IllegalStateException(
-            errors.distinct().joinToString(" • ").ifBlank {
-                "Could not download media from this X post. It may be private, deleted, or unavailable."
-            }
+            errors.firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: "Could not download media from this X post. It may be private, deleted, or unavailable."
         )
     }
 
     private fun downloadFromPayload(
         id: String,
         payload: JSONObject,
+        attemptedUrls: MutableSet<String>,
         onStatus: (String) -> Unit
     ): List<MediaItem> {
         val candidates = XMediaResolver.resolve(payload)
@@ -135,6 +153,7 @@ class XMediaDownloader(
 
         for (variants in groups) {
             for (candidate in variants) {
+                if (!attemptedUrls.add(candidate.url)) continue
                 try {
                     val label = if (candidate.isGif) "GIF" else if (candidate.isVideo) "video" else "photo"
                     onStatus("Downloading $label ${fileIndex + 1} of ${groups.size}…")
@@ -154,10 +173,8 @@ class XMediaDownloader(
         }
 
         if (downloaded.isEmpty()) {
-            throw IllegalStateException(
-                lastError?.message ?: "Every media URL failed validation.",
-                lastError
-            )
+            val message = lastError?.message ?: "Every media URL failed validation."
+            throw IllegalStateException(message, lastError)
         }
         return downloaded
     }
@@ -281,8 +298,6 @@ class XMediaDownloader(
                 else -> error("Downloaded file is not a recognized GIF, image, or video ($contentType).")
             }
 
-            // CRITICAL FIX: Accept real `image/gif` files even when a candidate
-            // originated from a GIF/video slot (X/VX/direct links can serve real GIFs).
             val allowedForAnimatedSlot = setOf("image/gif", "video/mp4", "video/webm", "video/quicktime")
             if (candidate.isGif && finalMime !in allowedForAnimatedSlot) {
                 error("Expected a GIF or playable video, but server returned $finalMime.")
@@ -351,75 +366,109 @@ class XMediaDownloader(
     }
 
     private fun validateDownloadedVideo(file: File, responseInfo: String) {
+        // 1. Validate using MediaExtractor (preferring FileDescriptor over path for OEM reliability).
+        if (probeWithExtractor(file, useFd = true) || probeWithExtractor(file, useFd = false)) {
+            return
+        }
+
+        // 2. Fallback: validate using MediaMetadataRetriever (FD then path).
+        if (probeWithRetriever(file, useFd = true) || probeWithRetriever(file, useFd = false)) {
+            return
+        }
+
+        // 3. Structural MP4 fallback: some valid X tweet_video MP4 loops contain a real
+        //    video track (ftyp + moov + vmhd/hdlr=vide + stbl + mdat) even when an OEM
+        //    ROM's MediaExtractor reports 0 tracks. Do NOT discard a structurally valid MP4
+        //    so the user can still download/save it and inspect/convert it.
+        val mp4Info = inspectMp4Container(file)
+        if (mp4Info.hasValidVideoStructure) {
+            android.util.Log.w(
+                "Gif2Sticker",
+                "Keeping structurally valid MP4 despite MediaExtractor miss: " +
+                    "hdlr=${mp4Info.handlerType}, stsd=${mp4Info.sampleEntry}, mdat=${mp4Info.mdatSize}"
+            )
+            return
+        }
+
+        val codecHint = buildString {
+            if (mp4Info.handlerType.isNotBlank()) append("hdlr=${mp4Info.handlerType} ")
+            if (mp4Info.sampleEntry.isNotBlank()) append("codec=${mp4Info.sampleEntry} ")
+        }.trim()
+        val detail = if (codecHint.isNotBlank()) "$codecHint · $responseInfo" else responseInfo
+        throw IllegalArgumentException(
+            "Downloaded file is not a valid video (${file.length()} bytes). $detail"
+        )
+    }
+
+    private fun probeWithExtractor(file: File, useFd: Boolean): Boolean = runCatching {
         val extractor = MediaExtractor()
-        var extractorError: String? = null
         try {
-            extractor.setDataSource(file.absolutePath)
+            if (useFd) {
+                FileInputStream(file).use { fis -> extractor.setDataSource(fis.fd) }
+            } else {
+                extractor.setDataSource(file.absolutePath)
+            }
             var videoTrack = -1
-            var videoMime = ""
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("video/")) {
+                if (mime.startsWith("video/", ignoreCase = true)) {
                     videoTrack = index
-                    videoMime = mime
                     break
                 }
             }
-            if (videoTrack >= 0) {
-                val format = extractor.getTrackFormat(videoTrack)
-                extractor.selectTrack(videoTrack)
-                runCatching { extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC) }
-                val advertisedBuffer = runCatching {
-                    if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-                        format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).toLong()
-                    } else 0L
-                }.getOrDefault(0L)
-                val bufferSize = advertisedBuffer.coerceIn(64L * 1024L, 8L * 1024L * 1024L).toInt()
-                val sample = ByteBuffer.allocateDirect(bufferSize)
-                val sampleSize = extractor.readSampleData(sample, 0)
-                if (sampleSize > 0) return
-                extractorError = "Video track ($videoMime) returned no sample at offset 0."
-            } else {
-                val boxes = inspectMp4TopLevelBoxes(file)
-                extractorError = "No video track in container (${file.length()} bytes). Response: $responseInfo. Boxes: $boxes"
-            }
-        } catch (error: Exception) {
-            extractorError = error.message ?: error.javaClass.simpleName
+            if (videoTrack < 0) return@runCatching false
+            val format = extractor.getTrackFormat(videoTrack)
+            extractor.selectTrack(videoTrack)
+            runCatching { extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC) }
+            val advertisedBuffer = runCatching {
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).toLong()
+                } else 0L
+            }.getOrDefault(0L)
+            val bufferSize = advertisedBuffer.coerceIn(64L * 1024L, 8L * 1024L * 1024L).toInt()
+            val sample = ByteBuffer.allocateDirect(bufferSize)
+            extractor.readSampleData(sample, 0) > 0
         } finally {
             extractor.release()
         }
+    }.getOrDefault(false)
 
-        // Secondary validation using MediaMetadataRetriever so valid short X loops
-        // that confuse MediaExtractor on certain devices are not falsely rejected.
-        val retrieverValid = runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
+    private fun probeWithRetriever(file: File, useFd: Boolean): Boolean = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (useFd) {
+                FileInputStream(file).use { fis -> retriever.setDataSource(fis.fd) }
+            } else {
                 retriever.setDataSource(file.absolutePath)
-                val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                val ok = frame != null
-                frame?.recycle()
-                ok
-            } finally {
-                runCatching { retriever.release() }
             }
-        }.getOrDefault(false)
-
-        if (!retrieverValid) {
-            throw IllegalArgumentException(
-                "Downloaded video is not playable. ${extractorError ?: responseInfo}"
-            )
+            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.getFrameAtTime(-1L)
+            val ok = frame != null
+            frame?.recycle()
+            ok
+        } finally {
+            runCatching { retriever.release() }
         }
-    }
+    }.getOrDefault(false)
 
-    private fun inspectMp4TopLevelBoxes(file: File): String = runCatching {
+    internal fun inspectMp4Container(file: File): Mp4ContainerInfo = runCatching {
         RandomAccessFile(file, "r").use { raf ->
+            var hasFtyp = false
+            var hasMoov = false
+            var hasMdat = false
+            var mdatSize = 0L
+            var hasVmhd = false
+            var hasStbl = false
+            var handlerType = ""
+            var sampleEntry = ""
             val output = ArrayList<String>()
             val containerTypes = setOf("moov", "trak", "mdia", "minf", "stbl", "edts", "dinf", "mvex")
+
             fun scan(start: Long, end: Long, depth: Int) {
-                if (depth > 4 || output.size >= 40) return
+                if (depth > 5 || output.size >= 50) return
                 var position = start
-                while (position + 8L <= end && output.size < 40) {
+                while (position + 8L <= end && output.size < 50) {
                     raf.seek(position)
                     val size32 = raf.readInt().toLong() and 0xffffffffL
                     val typeBytes = ByteArray(4)
@@ -440,6 +489,32 @@ class XMediaDownloader(
                     }
                     val payloadStart = position + headerSize
                     val boxEnd = position + boxSize
+                    when (type) {
+                        "ftyp" -> hasFtyp = true
+                        "moov" -> hasMoov = true
+                        "mdat" -> {
+                            hasMdat = true
+                            mdatSize += (boxSize - headerSize).coerceAtLeast(0L)
+                        }
+                        "vmhd" -> hasVmhd = true
+                        "stbl" -> hasStbl = true
+                        "hdlr" -> if (handlerType.isBlank() && payloadStart + 12L <= boxEnd) {
+                            runCatching {
+                                raf.seek(payloadStart + 8L)
+                                val h = ByteArray(4)
+                                raf.readFully(h)
+                                handlerType = String(h, Charsets.US_ASCII)
+                            }
+                        }
+                        "stsd" -> if (sampleEntry.isBlank() && payloadStart + 16L <= boxEnd) {
+                            runCatching {
+                                raf.seek(payloadStart + 12L)
+                                val entry = ByteArray(4)
+                                raf.readFully(entry)
+                                sampleEntry = String(entry, Charsets.US_ASCII)
+                            }
+                        }
+                    }
                     output += "$type:$boxSize"
                     if (type in containerTypes && payloadStart < boxEnd) {
                         scan(payloadStart, boxEnd, depth + 1)
@@ -447,8 +522,19 @@ class XMediaDownloader(
                     position = boxEnd
                 }
             }
+
             scan(0L, raf.length(), 0)
-            output.joinToString(" | ").ifBlank { "none" }
+            Mp4ContainerInfo(
+                hasFtyp = hasFtyp,
+                hasMoov = hasMoov,
+                hasMdat = hasMdat,
+                mdatSize = mdatSize,
+                hasVideoHeader = hasVmhd,
+                hasSampleTable = hasStbl,
+                handlerType = handlerType,
+                sampleEntry = sampleEntry,
+                boxSummary = output.joinToString(" | ")
+            )
         }
-    }.getOrDefault("unreadable")
+    }.getOrDefault(Mp4ContainerInfo())
 }
