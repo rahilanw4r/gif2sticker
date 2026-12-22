@@ -92,6 +92,8 @@ private enum class StickerFilter(val label: String) {
 
 @Composable
 fun Gif2StickerApp(
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     loadMedia: () -> List<MediaItem>,
     loadStickers: () -> List<StickerItem>,
     importMedia: suspend (List<Uri>) -> List<MediaItem>,
@@ -110,11 +112,19 @@ fun Gif2StickerApp(
     var urlInput by remember { mutableStateOf("") }
     var banner by remember { mutableStateOf<StatusBannerState?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var activeJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var previewSticker by remember { mutableStateOf<StickerItem?>(null) }
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+
+    fun cancelActiveTask() {
+        activeJob?.cancel()
+        activeJob = null
+        busy = false
+        banner = StatusBannerState("Cancelled.", BannerKind.INFO)
+    }
 
     LaunchedEffect(Unit) {
         val loadedMedia = withContext(Dispatchers.IO) { loadMedia() }
@@ -127,109 +137,128 @@ fun Gif2StickerApp(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
+        activeJob?.cancel()
+        activeJob = scope.launch {
             busy = true
             banner = StatusBannerState("Importing ${uris.size} file(s)…", BannerKind.INFO, busy = true)
-            runCatching { importMedia(uris) }
-                .onSuccess { imported ->
-                    media.clear()
-                    media.addAll(withContext(Dispatchers.IO) { loadMedia() })
-                    banner = StatusBannerState(
-                        "Added ${imported.size} item(s) to Studio.",
-                        BannerKind.SUCCESS
-                    )
-                }
-                .onFailure {
-                    banner = StatusBannerState(it.message ?: "Import failed.", BannerKind.ERROR)
-                }
-            busy = false
+            try {
+                val imported = importMedia(uris)
+                media.clear()
+                media.addAll(withContext(Dispatchers.IO) { loadMedia() })
+                banner = StatusBannerState("Added ${imported.size} item(s) to Studio.", BannerKind.SUCCESS)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                banner = StatusBannerState("Import cancelled.", BannerKind.INFO)
+            } catch (error: Exception) {
+                banner = StatusBannerState(error.message ?: "Import failed.", BannerKind.ERROR)
+            } finally {
+                busy = false
+                activeJob = null
+            }
         }
     }
 
     fun triggerDownload() {
         val target = urlInput.trim()
         if (target.isEmpty() || busy) return
-        scope.launch {
+        activeJob?.cancel()
+        activeJob = scope.launch {
             busy = true
             banner = StatusBannerState("Resolving link…", BannerKind.INFO, busy = true)
-            runCatching {
-                downloadFromUrl(target) { status ->
+            try {
+                val downloaded = downloadFromUrl(target) { status ->
                     banner = StatusBannerState(status, BannerKind.INFO, busy = true)
                 }
-            }.onSuccess { downloaded ->
                 media.clear()
                 media.addAll(withContext(Dispatchers.IO) { loadMedia() })
                 urlInput = ""
                 val kind = if (downloaded.any { it.isGif }) "GIF" else "media"
-                banner = StatusBannerState(
-                    "Downloaded ${downloaded.size} $kind item(s).",
-                    BannerKind.SUCCESS
-                )
-            }.onFailure {
-                banner = StatusBannerState(it.message ?: "Download failed.", BannerKind.ERROR)
+                banner = StatusBannerState("Downloaded ${downloaded.size} $kind item(s).", BannerKind.SUCCESS)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                banner = StatusBannerState("Download cancelled.", BannerKind.INFO)
+            } catch (error: Exception) {
+                banner = StatusBannerState(error.message ?: "Download failed.", BannerKind.ERROR)
+            } finally {
+                busy = false
+                activeJob = null
             }
-            busy = false
         }
     }
 
     fun runConversion(item: MediaItem, options: ConversionOptions = ConversionOptions()) {
         if (busy) return
-        scope.launch {
+        activeJob?.cancel()
+        activeJob = scope.launch {
             busy = true
             banner = StatusBannerState("Preparing ${item.name}…", BannerKind.INFO, progress = 0.08f, busy = true)
-            runCatching {
-                convert(item, options) { progress, label ->
+            try {
+                val sticker = convert(item, options) { progress, label ->
                     banner = StatusBannerState(label, BannerKind.INFO, progress = progress, busy = true)
                 }
-            }.onSuccess { sticker ->
                 stickers.clear()
                 stickers.addAll(withContext(Dispatchers.IO) { loadStickers() })
                 banner = StatusBannerState(
                     "Saved ${if (sticker.animated) "animated" else "static"} sticker (${MediaInspector.formatBytes(sticker.size)}).",
                     BannerKind.SUCCESS
                 )
-            }.onFailure {
-                banner = StatusBannerState(it.message ?: "Conversion failed.", BannerKind.ERROR)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                banner = StatusBannerState("Conversion cancelled.", BannerKind.INFO)
+            } catch (error: Exception) {
+                banner = StatusBannerState(error.message ?: "Conversion failed.", BannerKind.ERROR)
+            } finally {
+                busy = false
+                activeJob = null
             }
-            busy = false
         }
     }
 
     fun convertAll() {
         if (busy || media.isEmpty()) return
         val queue = media.toList()
-        scope.launch {
+        activeJob?.cancel()
+        activeJob = scope.launch {
             busy = true
             var completed = 0
             var failed = 0
             var lastError: String? = null
-            queue.forEachIndexed { idx, item ->
-                banner = StatusBannerState(
-                    "Converting ${idx + 1}/${queue.size} · ${item.name}",
-                    BannerKind.INFO,
-                    progress = (idx.toFloat() / queue.size).coerceIn(0.05f, 0.95f),
-                    busy = true
-                )
-                runCatching {
-                    convert(item, ConversionOptions()) { _, _ -> }
-                }.onSuccess {
-                    completed++
-                }.onFailure {
-                    failed++
-                    lastError = it.message
+            try {
+                queue.forEachIndexed { idx, item ->
+                    banner = StatusBannerState(
+                        "Converting ${idx + 1}/${queue.size} · ${item.name}",
+                        BannerKind.INFO,
+                        progress = (idx.toFloat() / queue.size).coerceIn(0.05f, 0.95f),
+                        busy = true
+                    )
+                    try {
+                        convert(item, ConversionOptions()) { _, _ -> }
+                        completed++
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        failed++
+                        lastError = error.message
+                    }
                 }
-            }
-            stickers.clear()
-            stickers.addAll(withContext(Dispatchers.IO) { loadStickers() })
-            banner = if (failed == 0) {
-                StatusBannerState("Created $completed sticker(s) in Library.", BannerKind.SUCCESS)
-            } else {
-                StatusBannerState(
-                    "Created $completed, failed $failed${lastError?.let { " · $it" }.orEmpty()}",
-                    if (completed > 0) BannerKind.INFO else BannerKind.ERROR
+                stickers.clear()
+                stickers.addAll(withContext(Dispatchers.IO) { loadStickers() })
+                banner = if (failed == 0) {
+                    StatusBannerState("Created $completed sticker(s) in Library.", BannerKind.SUCCESS)
+                } else {
+                    StatusBannerState(
+                        "Created $completed, failed $failed${lastError?.let { " · $it" }.orEmpty()}",
+                        if (completed > 0) BannerKind.INFO else BannerKind.ERROR
+                    )
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                stickers.clear()
+                stickers.addAll(withContext(Dispatchers.IO) { loadStickers() })
+                banner = StatusBannerState(
+                    if (completed > 0) "Stopped after creating $completed sticker(s)." else "Cancelled.",
+                    BannerKind.INFO
                 )
+            } finally {
+                busy = false
+                activeJob = null
             }
-            busy = false
         }
     }
 
@@ -241,13 +270,27 @@ fun Gif2StickerApp(
         }
     }
 
+    val animatedCount = stickers.count { it.animated }
+    val staticCount = stickers.count { !it.animated }
+    val liveStatus = when {
+        busy -> "Working…"
+        animatedCount >= 3 -> "$animatedCount animated · pack ready"
+        stickers.isNotEmpty() -> "${stickers.size} saved · ${(3 - maxOf(animatedCount, staticCount)).coerceAtLeast(0)} more for pack"
+        media.isNotEmpty() -> "${media.size} queued"
+        else -> "Local-first sticker studio"
+    }
+
     Scaffold(
         containerColor = StudioColors.Canvas,
         contentColor = StudioColors.Ink,
         topBar = {
             if (tab == 0) {
                 StudioTopBar(
-                    showSettingsAction = true,
+                    statusText = liveStatus,
+                    statusHighlighted = animatedCount >= 3 && !busy,
+                    darkTheme = darkTheme,
+                    onStatusClick = { tab = 1 },
+                    onToggleTheme = onToggleTheme,
                     onSettingsClick = { tab = 2 }
                 )
             }
@@ -286,6 +329,7 @@ fun Gif2StickerApp(
                     media = media,
                     banner = banner,
                     onDismissBanner = { banner = null },
+                    onCancelTask = ::cancelActiveTask,
                     busy = busy,
                     onSaveMedia = { item ->
                         val ext = MediaInspector.extensionForMime(item.mimeType)
@@ -305,6 +349,8 @@ fun Gif2StickerApp(
                 1 -> LibraryScreen(
                     stickers = stickers,
                     filter = filter,
+                    darkTheme = darkTheme,
+                    onToggleTheme = onToggleTheme,
                     onFilterChange = { filter = it },
                     onAddToWhatsApp = addToWhatsApp,
                     onPreviewSticker = { previewSticker = it },
@@ -312,6 +358,8 @@ fun Gif2StickerApp(
                     onOpenChannel = { openUrl(AppLinks.WHATSAPP_CHANNEL, "Could not open WhatsApp channel.") }
                 )
                 else -> SettingsScreen(
+                    darkTheme = darkTheme,
+                    onToggleTheme = onToggleTheme,
                     stickerCount = stickers.size,
                     queueCount = media.size
                 )
@@ -340,43 +388,73 @@ fun Gif2StickerApp(
 
 @Composable
 private fun StudioTopBar(
-    showSettingsAction: Boolean,
+    statusText: String,
+    statusHighlighted: Boolean,
+    darkTheme: Boolean,
+    onStatusClick: () -> Unit,
+    onToggleTheme: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Image(
-            painter = painterResource(R.drawable.ic_logo),
-            contentDescription = "Gif2Sticker logo",
+        Row(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, StudioColors.Border, RoundedCornerShape(8.dp))
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = "Gif2Sticker",
-            style = MaterialTheme.typography.titleLarge,
-            color = StudioColors.Ink
-        )
-        Spacer(Modifier.weight(1f))
-        if (showSettingsAction) {
-            IconButton(
-                onClick = onSettingsClick,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Icon(
-                    imageVector = StudioIcons.Settings,
-                    contentDescription = "Settings",
-                    tint = StudioColors.InkSecondary,
-                    modifier = Modifier.size(20.dp)
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onStatusClick)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_logo),
+                contentDescription = "Gif2Sticker logo",
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(9.dp))
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "Gif2Sticker",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = StudioColors.Ink,
+                    maxLines = 1
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (statusHighlighted) StudioColors.Emerald else StudioColors.InkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        IconButton(
+            onClick = onToggleTheme,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = if (darkTheme) StudioIcons.Sun else StudioIcons.Moon,
+                contentDescription = if (darkTheme) "Switch to light mode" else "Switch to dark mode",
+                tint = StudioColors.InkSecondary,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        IconButton(
+            onClick = onSettingsClick,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = StudioIcons.Settings,
+                contentDescription = "Settings",
+                tint = StudioColors.InkSecondary,
+                modifier = Modifier.size(19.dp)
+            )
         }
     }
 }
@@ -495,16 +573,16 @@ private fun StudioScreen(
     media: List<MediaItem>,
     banner: StatusBannerState?,
     onDismissBanner: () -> Unit,
+    onCancelTask: () -> Unit,
     busy: Boolean,
     onSaveMedia: (MediaItem) -> Unit,
     onQuickConvert: (MediaItem) -> Unit,
     onDeleteMedia: (MediaItem) -> Unit,
     onBuyMeACoffee: () -> Unit
 ) {
-    var showQuickGuide by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
@@ -639,85 +717,45 @@ private fun StudioScreen(
 
         if (banner != null) {
             item(key = "status_banner") {
-                StatusBanner(state = banner, onDismiss = onDismissBanner)
+                StatusBanner(
+                    state = banner,
+                    onDismiss = onDismissBanner,
+                    onCancel = onCancelTask
+                )
             }
         }
 
-        item(key = "queue_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Queue",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = StudioColors.Ink
-                )
-                if (media.isNotEmpty()) {
+        if (media.isNotEmpty()) {
+            item(key = "queue_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Queue",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = StudioColors.Ink
+                    )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "${media.size}",
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = StudioColors.InkMuted
                     )
-                }
-                Spacer(Modifier.weight(1f))
-                if (media.size > 1) {
-                    TextButton(
-                        onClick = onConvertAll,
-                        enabled = !busy,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("Convert all", color = StudioColors.Emerald)
-                    }
-                }
-            }
-        }
-
-        if (media.isEmpty()) {
-            item(key = "empty_studio") {
-                EmptyStateView(
-                    icon = StudioIcons.Film,
-                    title = "No media queued yet",
-                    description = "Fetch a GIF or clip from X above, or import photos, GIFs, and videos from your device.",
-                    action = {
+                    Spacer(Modifier.weight(1f))
+                    if (media.size > 1) {
                         TextButton(
-                            onClick = { showQuickGuide = !showQuickGuide },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            onClick = onConvertAll,
+                            enabled = !busy,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Icon(
-                                imageVector = StudioIcons.Help,
-                                contentDescription = null,
-                                tint = StudioColors.InkSecondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (showQuickGuide) "Hide guide" else "How to use",
-                                color = StudioColors.InkSecondary,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-                )
-            }
-            if (showQuickGuide) {
-                item(key = "quick_guide") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = StudioColors.Surface,
-                        border = BorderStroke(1.dp, StudioColors.BorderSubtle),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(top = 14.dp)) {
-                            HowToUseContent()
+                            Text("Convert all", color = StudioColors.Emerald)
                         }
                     }
                 }
             }
-        } else {
             items(media, key = { it.path }) { item ->
                 MediaQueueCard(
                     item = item,
@@ -727,11 +765,32 @@ private fun StudioScreen(
                     onDelete = { onDeleteMedia(item) }
                 )
             }
+        } else {
+            item(key = "quick_start") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = StudioColors.Surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(top = 16.dp, bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "How it works",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = StudioColors.Ink,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        HowToUseContent()
+                    }
+                }
+            }
         }
 
         // Last item on the home screen: minimal Buy me a coffee pill link.
         item(key = "coffee_footer") {
-            Column(modifier = Modifier.padding(top = 12.dp, bottom = 14.dp)) {
+            Column(modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) {
                 SupportCoffeeLink(onClick = onBuyMeACoffee)
             }
         }
@@ -837,7 +896,9 @@ private fun LibraryScreen(
     onAddToWhatsApp: (Boolean) -> Unit,
     onPreviewSticker: (StickerItem) -> Unit,
     onGoToStudio: () -> Unit,
-    onOpenChannel: () -> Unit
+    onOpenChannel: () -> Unit,
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit
 ) {
     val animatedCount = stickers.count { it.animated }
     val staticCount = stickers.count { !it.animated }
@@ -849,6 +910,12 @@ private fun LibraryScreen(
         }
     }
 
+    val packIsAnimated = filter != StickerFilter.STATIC
+    val activePackCount = if (packIsAnimated) animatedCount else staticCount
+    val activePackReady = activePackCount >= 3
+    val activePackCapped = activePackCount.coerceAtMost(30)
+    val packLabel = if (packIsAnimated) "Animated pack" else "Photo pack"
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -856,32 +923,127 @@ private fun LibraryScreen(
             .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Library",
-                style = MaterialTheme.typography.headlineMedium,
-                color = StudioColors.Ink
-            )
-            Text(
-                text = "${if (stickers.size == 1) "1 sticker" else "${stickers.size} stickers"} saved · up to 30 per pack",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = StudioColors.InkMuted
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Library",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = StudioColors.Ink
+                )
+                Text(
+                    text = "${if (stickers.size == 1) "1 sticker" else "${stickers.size} stickers"} saved · up to 30 per pack",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = StudioColors.InkMuted
+                )
+            }
+            IconButton(
+                onClick = onToggleTheme,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = if (darkTheme) StudioIcons.Sun else StudioIcons.Moon,
+                    contentDescription = if (darkTheme) "Switch to light mode" else "Switch to dark mode",
+                    tint = StudioColors.InkSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
 
-        // WhatsApp sticker pack button pinned right at the top
-        val showAnimatedBtn = filter != StickerFilter.STATIC
-        val showStaticBtn = filter == StickerFilter.STATIC || staticCount >= 3
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Single smart WhatsApp pack readiness bar tied to the active filter
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = StudioColors.Surface,
+            border = BorderStroke(
+                1.dp,
+                if (activePackReady) StudioColors.Emerald.copy(alpha = 0.35f) else StudioColors.BorderSubtle
+            ),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            if (showAnimatedBtn) {
-                val ready = animatedCount >= 3
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = packLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = StudioColors.Ink
+                    )
+                    Text(
+                        text = if (activePackReady) {
+                            "$activePackCapped / 30 · Ready"
+                        } else {
+                            "$activePackCount / 3 · ${3 - activePackCount} more needed"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (activePackReady) StudioColors.Emerald else StudioColors.InkMuted
+                    )
+                }
+
+                // 1 · 2 · 3 pack unlock step indicator
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (step in 1..3) {
+                        val reached = activePackCount >= step
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            activePackReady -> StudioColors.Emerald
+                                            reached -> StudioColors.Primary
+                                            else -> StudioColors.SurfaceRaised
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = step.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = when {
+                                        activePackReady -> StudioColors.OnEmerald
+                                        reached -> StudioColors.OnPrimary
+                                        else -> StudioColors.InkMuted
+                                    }
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        when {
+                                            activePackReady -> StudioColors.Emerald
+                                            reached -> StudioColors.Primary
+                                            else -> StudioColors.Border
+                                        }
+                                    )
+                            )
+                        }
+                    }
+                }
+
                 Button(
-                    onClick = { onAddToWhatsApp(true) },
-                    enabled = ready,
-                    shape = RoundedCornerShape(14.dp),
+                    onClick = { onAddToWhatsApp(packIsAnimated) },
+                    enabled = activePackReady,
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = StudioColors.Emerald,
                         contentColor = StudioColors.OnEmerald,
@@ -890,7 +1052,7 @@ private fun LibraryScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
@@ -899,103 +1061,31 @@ private fun LibraryScreen(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (ready) {
-                            "Add animated pack to WhatsApp (${animatedCount.coerceAtMost(30)})"
+                        text = if (packIsAnimated) {
+                            if (activePackReady) "Add animated pack to WhatsApp ($activePackCapped)"
+                            else "Add animated pack to WhatsApp"
                         } else {
-                            "Add animated pack to WhatsApp ($animatedCount/3)"
+                            if (activePackReady) "Add photo pack to WhatsApp ($activePackCapped)"
+                            else "Add photo pack to WhatsApp"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
-            if (showStaticBtn) {
-                val ready = staticCount >= 3
-                if (filter == StickerFilter.STATIC) {
-                    Button(
-                        onClick = { onAddToWhatsApp(false) },
-                        enabled = ready,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioColors.Emerald,
-                            contentColor = StudioColors.OnEmerald,
-                            disabledContainerColor = StudioColors.SurfaceRaised,
-                            disabledContentColor = StudioColors.InkMuted
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (ready) {
-                                "Add photo pack to WhatsApp (${staticCount.coerceAtMost(30)})"
-                            } else {
-                                "Add photo pack to WhatsApp ($staticCount/3)"
-                            },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = { onAddToWhatsApp(false) },
-                        enabled = ready,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, StudioColors.Emerald.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            tint = StudioColors.Emerald,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Add photo pack to WhatsApp (${staticCount.coerceAtMost(30)})",
-                            color = StudioColors.Emerald,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
         }
 
-        // Compact pack readiness summary
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PackStatusCard(
-                title = "Animated",
-                subtitle = "${(3 - animatedCount).coerceAtLeast(0)} more needed",
-                count = animatedCount,
-                onAddClick = { onAddToWhatsApp(true) },
-                modifier = Modifier.weight(1f)
-            )
-            PackStatusCard(
-                title = "Static",
-                subtitle = "${(3 - staticCount).coerceAtLeast(0)} more needed",
-                count = staticCount,
-                onAddClick = { onAddToWhatsApp(false) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-
-        // Filter row
+        // Filter row with live counts
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StickerFilter.entries.forEach { option ->
                 val selected = option == filter
+                val count = when (option) {
+                    StickerFilter.ALL -> stickers.size
+                    StickerFilter.ANIMATED -> animatedCount
+                    StickerFilter.STATIC -> staticCount
+                }
                 Surface(
                     shape = RoundedCornerShape(9.dp),
                     color = if (selected) StudioColors.Primary else StudioColors.Surface,
@@ -1005,10 +1095,10 @@ private fun LibraryScreen(
                         .clickable { onFilterChange(option) }
                 ) {
                     Text(
-                        text = option.label,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "${option.label} $count",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = if (selected) StudioColors.OnPrimary else StudioColors.InkSecondary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                     )
                 }
             }

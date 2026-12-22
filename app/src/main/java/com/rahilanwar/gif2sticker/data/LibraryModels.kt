@@ -144,9 +144,16 @@ class LibraryStore(private val context: Context) {
         resolver.notifyChange(base.buildUpon().appendPath("stickers").appendPath("static_library").build(), null)
     }
 
+    fun isDarkTheme(): Boolean = preferences.getBoolean(KEY_DARK_THEME, true)
+
+    fun setDarkTheme(dark: Boolean) {
+        preferences.edit().putBoolean(KEY_DARK_THEME, dark).apply()
+    }
+
     companion object {
         const val PREFS_NAME = "gif2sticker_library"
         const val KEY_MEDIA = "media_items"
         const val KEY_STICKERS = "stickers"
+        const val KEY_DARK_THEME = "dark_theme"
     }
 }

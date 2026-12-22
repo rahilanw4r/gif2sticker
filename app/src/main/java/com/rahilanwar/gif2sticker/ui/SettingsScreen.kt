@@ -66,6 +66,8 @@ object AppLinks {
 
 @Composable
 fun SettingsScreen(
+    darkTheme: Boolean,
+    onToggleTheme: () -> Unit,
     stickerCount: Int,
     queueCount: Int,
     modifier: Modifier = Modifier
@@ -109,11 +111,11 @@ fun SettingsScreen(
             .fillMaxSize()
             .statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         // Clean editorial header without redundant app bar
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text(
                     text = "Settings",
                     style = MaterialTheme.typography.headlineMedium,
@@ -173,8 +175,28 @@ fun SettingsScreen(
         // Section 1: About & Support
         item(key = "about") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsSectionHeader("About & Support")
+                SettingsSectionHeader("Preferences & Support")
                 SettingsGroupCard {
+                    SettingsRow(
+                        icon = if (darkTheme) StudioIcons.Moon else StudioIcons.Sun,
+                        title = "Dark mode",
+                        subtitle = if (darkTheme) "Graphite dark appearance" else "Clean light appearance",
+                        trailingContent = {
+                            androidx.compose.material3.Switch(
+                                checked = darkTheme,
+                                onCheckedChange = { onToggleTheme() },
+                                colors = androidx.compose.material3.SwitchDefaults.colors(
+                                    checkedThumbColor = StudioColors.OnEmerald,
+                                    checkedTrackColor = StudioColors.Emerald,
+                                    uncheckedThumbColor = StudioColors.InkSecondary,
+                                    uncheckedTrackColor = StudioColors.SurfaceRaised,
+                                    uncheckedBorderColor = StudioColors.Border
+                                )
+                            )
+                        },
+                        onClick = onToggleTheme
+                    )
+                    SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.Help,
                         title = "How to use",
@@ -195,14 +217,14 @@ fun SettingsScreen(
                         iconTint = StudioColors.Amber,
                         iconBg = StudioColors.AmberSurface,
                         title = "Buy me a coffee",
-                        subtitle = "Built solo late at night — keeps it free & ad-free",
+                        subtitle = "Built solo · keeps it free & ad-free",
                         onClick = { openUrl(AppLinks.BUY_ME_A_COFFEE) }
                     )
                     SettingsInsetDivider()
                     SettingsRow(
                         icon = StudioIcons.Shield,
                         title = "Privacy policy",
-                        subtitle = "No accounts, ads, or tracking · web page",
+                        subtitle = "No accounts, ads, or tracking",
                         onClick = { openUrl(AppLinks.PRIVACY_POLICY) }
                     )
                     SettingsInsetDivider()
@@ -342,6 +364,7 @@ private fun SettingsRow(
     iconTint: Color = StudioColors.InkSecondary,
     iconBg: Color = StudioColors.SurfaceRaised,
     trailingIcon: ImageVector = StudioIcons.ChevronRight,
+    trailingContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -391,12 +414,16 @@ private fun SettingsRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        Icon(
-            imageVector = trailingIcon,
-            contentDescription = null,
-            tint = StudioColors.InkMuted.copy(alpha = 0.65f),
-            modifier = Modifier.size(16.dp)
-        )
+        if (trailingContent != null) {
+            trailingContent()
+        } else {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = StudioColors.InkMuted.copy(alpha = 0.65f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }
 

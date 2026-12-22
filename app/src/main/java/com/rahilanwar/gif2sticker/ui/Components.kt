@@ -168,6 +168,7 @@ data class StatusBannerState(
 fun StatusBanner(
     state: StatusBannerState?,
     onDismiss: () -> Unit,
+    onCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -225,7 +226,23 @@ fun StatusBanner(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (!state.busy) {
+                    if (state.busy && onCancel != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = StudioColors.DangerSurface,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onCancel)
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = StudioColors.Danger,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    } else if (!state.busy) {
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier.size(24.dp)
@@ -249,89 +266,6 @@ fun StatusBanner(
                             .clip(RoundedCornerShape(2.dp)),
                         color = StudioColors.Primary,
                         trackColor = StudioColors.Border
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PackStatusCard(
-    title: String,
-    subtitle: String,
-    count: Int,
-    onAddClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val ready = count >= 3
-    val capped = count.coerceAtMost(30)
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (ready) StudioColors.EmeraldMuted.copy(alpha = 0.55f) else StudioColors.Surface,
-        border = if (ready) BorderStroke(1.dp, StudioColors.Emerald.copy(alpha = 0.35f)) else null,
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = ready, onClick = onAddClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = StudioColors.Ink
-                )
-                Text(
-                    text = if (ready) "$capped/30" else "$count/3",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = if (ready) StudioColors.Emerald else StudioColors.InkMuted
-                )
-            }
-            // Three-segment readiness bar before pack unlocks, continuous 3..30 after.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                repeat(3) { index ->
-                    val filled = count > index
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(
-                                when {
-                                    ready -> StudioColors.Emerald
-                                    filled -> StudioColors.InkSecondary
-                                    else -> StudioColors.Border
-                                }
-                            )
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = if (ready) "Ready to add" else subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (ready) StudioColors.Emerald else StudioColors.InkMuted
-                )
-                if (ready) {
-                    Icon(
-                        imageVector = StudioIcons.ArrowUpRight,
-                        contentDescription = null,
-                        tint = StudioColors.Emerald,
-                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
