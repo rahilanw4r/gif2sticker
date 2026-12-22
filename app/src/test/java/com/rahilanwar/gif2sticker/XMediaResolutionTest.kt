@@ -250,4 +250,50 @@ class XMediaResolutionTest {
         assertEquals("https://video.twimg.com/tweet_video/good.mp4", resolved.single().url)
     }
 
+    @Test
+    fun testResolverDeduplicatesSameGifAcrossVideosAndAllArrays() {
+        val gifEntry = JSONObject()
+            .put("type", "gif")
+            .put("url", "https://video.twimg.com/tweet_video/dup123.mp4")
+            .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/dup123.jpg")
+        val dupEntry = JSONObject()
+            .put("type", "gif")
+            .put("url", "https://video.twimg.com/tweet_video/dup123.mp4?tag=14")
+            .put("thumbnail_url", "https://pbs.twimg.com/tweet_video_thumb/dup123.jpg")
+        val payload = JSONObject().put("status", JSONObject()
+            .put("author", JSONObject().put("screen_name", "rahilanw4r"))
+            .put("media", JSONObject()
+                .put("videos", JSONArray().put(gifEntry))
+                .put("all", JSONArray().put(dupEntry))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(2, resolved.size)
+        // Both variants share the same canonical mediaGroup so the downloader only saves it once.
+        assertEquals(resolved[0].mediaGroup, resolved[1].mediaGroup)
+        assertEquals("rahilanw4r", resolved[0].author)
+    }
+
+    @Test
+    fun testResolverPrefersActualGifFormatWhenProvided() {
+        val payload = JSONObject().put("status", JSONObject().put("media", JSONObject()
+            .put("videos", JSONArray().put(JSONObject()
+                .put("type", "gif")
+                .put("formats", JSONArray()
+                    .put(JSONObject().put("container", "mp4").put("codec", "h264")
+                        .put("bitrate", 900_000).put("url", "https://video.twimg.com/tweet_video/clip.mp4"))
+                    .put(JSONObject().put("container", "gif").put("codec", "gif")
+                        .put("bitrate", 500_000).put("url", "https://pbs.twimg.com/media/clip.gif")))))))
+        val resolved = XMediaResolver.resolve(payload)
+        assertEquals(2, resolved.size)
+        assertEquals("https://pbs.twimg.com/media/clip.gif", resolved[0].url)
+        assertTrue(resolved[0].isGif)
+    }
+
+    @Test
+    fun testIsDirectMediaUrl() {
+        assertTrue(XMediaResolver.isDirectMediaUrl("https://media.giphy.com/media/abc/giphy.gif"))
+        assertTrue(XMediaResolver.isDirectMediaUrl("https://example.com/clip.mp4?token=123"))
+        assertTrue(!XMediaResolver.isDirectMediaUrl("https://x.com/user/status/123456"))
+        assertTrue(!XMediaResolver.isDirectMediaUrl("not a url"))
+    }
 }
+

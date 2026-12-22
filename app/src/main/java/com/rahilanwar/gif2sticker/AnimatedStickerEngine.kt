@@ -5,89 +5,189 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
+import android.graphics.ImageDecoder
+import android.graphics.ImageFormat
 import android.graphics.Movie
+import android.graphics.Paint
+import android.graphics.PorterDuff
 import android.graphics.Rect
-import android.media.MediaMetadataRetriever
-import android.media.MediaExtractor
-import android.media.MediaFormat
+import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodec.BufferInfo
-import android.media.Image
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import pl.droidsonroids.gif.GifDrawable
 import com.aureusapps.android.webpandroid.encoder.WebPAnimEncoder
 import com.aureusapps.android.webpandroid.encoder.WebPAnimEncoderOptions
 import com.aureusapps.android.webpandroid.encoder.WebPConfig
 import com.aureusapps.android.webpandroid.encoder.WebPMuxAnimParams
 import com.aureusapps.android.webpandroid.encoder.WebPPreset
+import pl.droidsonroids.gif.GifDrawable
 import java.io.File
 
+enum class FramingMode(val label: String) {
+    FIT("Fit"),
+    CROP("Crop")
+}
+
+enum class QualityPreset(
+    val label: String,
+    val maxFrames: Int,
+    val qualityLadder: List<Float>
+) {
+    HIGH("High detail", 45, listOf(78f, 64f, 50f, 36f, 24f)),
+    BALANCED("Balanced", 60, listOf(68f, 52f, 38f, 26f, 18f)),
+    COMPACT("Compact", 30, listOf(56f, 42f, 30f, 20f, 14f))
+}
+
+data class ConversionOptions(
+    val framing: FramingMode = FramingMode.FIT,
+    val videoDefaultCrop: Boolean = true,
+    val quality: QualityPreset = QualityPreset.BALANCED,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = AnimatedStickerEngine.MAX_DURATION_MS.toLong()
+)
+
+data class WebpInfo(
+    val width: Int = 0,
+    val height: Int = 0,
+    val frameCount: Int = 1,
+    val animated: Boolean = false
+)
+
 /**
- * Bounded-work animated WebP conversion. Decode once, then use a fixed quality fallback ladder.
+ * Bounded-work animated and static WebP sticker conversion targeting WhatsApp's
+ * 512x512, <= 500 KB, <= 10 s specification with adaptive quality and frame-rate
+ * fitting.
  */
 object AnimatedStickerEngine {
-    private const val SIZE = 512
-    private const val MAX_BYTES = 500 * 1024L
-    private const val MAX_DURATION_MS = 10_000
-    private const val MIN_DURATION_MS = 200
-    // Keep substantially more temporal samples than the old 12-frame cap.
-    // Bounded frame budget: up to 20 fps for short clips, capped for WhatsApp's 10s limit.
-    private const val MAX_FRAMES = 60
+    const val SIZE = 512
+    const val MAX_BYTES = 500 * 1024L
+    const val MAX_DURATION_MS = 10_000
+    const val MIN_DURATION_MS = 200
+    private const val MIN_FRAME_DURATION_MS = 8L
     private const val VIDEO_FPS = 20
 
     private data class TimedFrame(val bitmap: Bitmap, val timestampMs: Long)
 
-    fun encodeStatic(source: File, output: File): File {
+    fun encodeStatic(
+        source: File,
+        output: File,
+        framing: FramingMode = FramingMode.FIT
+    ): File {
         require(source.isFile && source.length() > 0L) { "Source image is missing or empty." }
         output.parentFile?.mkdirs()
-        val decoded = BitmapFactory.decodeFile(source.absolutePath)
-            ?: error("This image could not be decoded. Try a JPG, PNG or static WebP.")
-        val normalized = try { normalize(decoded) } finally { decoded.recycle() }
+
+        val decoded = decodeStaticBitmap(source)
+        val normalized = try {
+            placeOnCanvas(decoded, framing)
+        } finally {
+            decoded.recycle()
+        }
         try {
-            val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-            for (quality in listOf(92, 82, 72, 60, 48, 36)) {
+            val format = if (Build.VERSION.SDK_INT >= 30) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            for (quality in listOf(94, 84, 74, 62, 50, 38, 26)) {
                 output.delete()
                 output.outputStream().use { stream ->
                     check(normalized.compress(format, quality, stream)) { "Image encoding failed." }
                 }
                 if (output.length() in 1..MAX_BYTES) return output
             }
-        } finally { normalized.recycle() }
+        } finally {
+            normalized.recycle()
+        }
         output.delete()
-        error("This image cannot fit WhatsApp's 500 KB sticker limit. Resize or crop it and retry.")
+        error("This image could not fit WhatsApp's 500 KB sticker limit. Try cropping it.")
     }
 
-    fun encode(context: Context, source: File, mime: String, output: File): File {
+    fun encode(
+        context: Context,
+        source: File,
+        mime: String,
+        output: File,
+        options: ConversionOptions = ConversionOptions(),
+        onProgress: (Float, String) -> Unit = { _, _ -> }
+    ): File {
         require(source.isFile && source.length() > 0L) { "Source media is missing or empty." }
         output.parentFile?.mkdirs()
 
         val gif = isGif(source, mime)
-        val video = isVideo(source, mime)
+        val video = !gif && isVideo(source, mime)
+        val framing = if (video && options.videoDefaultCrop && options.framing == FramingMode.FIT) {
+            FramingMode.CROP
+        } else {
+            options.framing
+        }
+
         val sourceDuration = when {
             gif -> gifDuration(source)
             video -> videoDuration(source)
             else -> 1_000
         }
-        val duration = sourceDuration.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
-        val frames = decodeTimedFrames(source, mime, duration)
+
+        val startMs = options.trimStartMs.coerceIn(0L, (sourceDuration - MIN_DURATION_MS).coerceAtLeast(0).toLong()).toInt()
+        val endMs = options.trimEndMs
+            .coerceAtMost(sourceDuration.toLong())
+            .coerceAtMost((startMs + MAX_DURATION_MS).toLong())
+            .coerceAtLeast((startMs + MIN_DURATION_MS).coerceAtMost(sourceDuration).toLong())
+            .toInt()
+        val duration = (endMs - startMs).coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
+
+        onProgress(0.15f, "Decoding frames…")
+        val maxFrames = options.quality.maxFrames
+        val frames = decodeTimedFrames(source, mime, startMs, endMs, duration, framing, maxFrames)
+
         var lastSize = 0L
         var lastError: Throwable? = null
+
         try {
-            // Bounded quality passes keep frame timing fixed while trying to meet the 500 KB limit.
-            for (quality in listOf(64f, 48f, 32f, 20f)) {
-                output.delete()
-                try {
-                    encodeFrames(context, frames, duration, quality, output)
-                    lastSize = output.length()
-                    validateAnimatedWebp(output)
-                    if (lastSize in 1..MAX_BYTES) return output
-                    lastError = IllegalArgumentException("Animated WebP is larger than 500 KB.")
-                } catch (error: Exception) {
-                    lastError = error
-                    break
+            // Adaptive two-stage strategy:
+            // First keep all decoded frames while stepping down quality.
+            // If still > 500 KB, progressively reduce frame count as well so
+            // long or detailed GIFs succeed instead of failing.
+            val frameBudgets = listOf(frames.size, 36, 24, 16, 10)
+                .filter { it in 2..frames.size }
+                .distinct()
+
+            val totalAttempts = options.quality.qualityLadder.size * frameBudgets.size
+            var attempt = 0
+
+            for (budget in frameBudgets) {
+                val subset = if (budget == frames.size) frames else selectEvenlyItems(frames, budget)
+                val qualities = if (budget == frames.size) {
+                    options.quality.qualityLadder
+                } else {
+                    listOf(42f, 28f, 18f, 12f)
                 }
+
+                for (quality in qualities) {
+                    attempt++
+                    val pct = 0.30f + 0.65f * (attempt.toFloat() / totalAttempts.coerceAtLeast(1))
+                    onProgress(pct.coerceAtMost(0.95f), "Optimizing (${subset.size}f · q${quality.toInt()})…")
+                    output.delete()
+                    try {
+                        encodeFrames(context, subset, duration, quality, output)
+                        lastSize = output.length()
+                        validateAnimatedWebp(output)
+                        if (lastSize in 1..MAX_BYTES) {
+                            onProgress(1f, "Done")
+                            return output
+                        }
+                        lastError = IllegalArgumentException("Animated WebP exceeded 500 KB (${lastSize / 1024} KB).")
+                    } catch (error: Exception) {
+                        lastError = error
+                        // If the encoder itself rejected the frame stream, stop early.
+                        if (lastSize == 0L) break
+                    }
+                }
+                if (lastSize == 0L && lastError != null) break
             }
         } finally {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
@@ -95,9 +195,78 @@ object AnimatedStickerEngine {
 
         output.delete()
         if (lastSize > MAX_BYTES) {
-            error("This clip cannot fit WhatsApp's 500 KB sticker limit without losing more detail. Trim it shorter and retry.")
+            error("This clip exceeded WhatsApp's 500 KB limit even after compression. Try trimming it shorter.")
         }
         error("Conversion failed: ${lastError?.message ?: "unsupported or corrupted media"}")
+    }
+
+    /** Streaming RIFF/WEBP chunk parser that never loads the entire file into memory. */
+    fun readWebpInfo(file: File): WebpInfo = runCatching {
+        val length = file.length()
+        if (length < 16L) return@runCatching WebpInfo()
+        file.inputStream().use { input ->
+            val header = ByteArray(12)
+            if (input.read(header) != 12 ||
+                String(header, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+                String(header, 8, 4, Charsets.US_ASCII) != "WEBP"
+            ) {
+                return@runCatching WebpInfo()
+            }
+            var offset = 12L
+            var hasAnim = false
+            var frameCount = 0
+            var width = 0
+            var height = 0
+            val chunk = ByteArray(8)
+            val vp8x = ByteArray(10)
+            while (offset + 8L <= length) {
+                input.channel.position(offset)
+                if (input.read(chunk) != 8) break
+                val type = String(chunk, 0, 4, Charsets.US_ASCII)
+                val size = (chunk[4].toLong() and 0xFFL) or
+                    ((chunk[5].toLong() and 0xFFL) shl 8) or
+                    ((chunk[6].toLong() and 0xFFL) shl 16) or
+                    ((chunk[7].toLong() and 0xFFL) shl 24)
+                if (size < 0L || offset + 8L + size > length) break
+                when (type) {
+                    "VP8X" -> if (size >= 10L && input.read(vp8x) == 10) {
+                        width = 1 + ((vp8x[4].toInt() and 0xFF) or ((vp8x[5].toInt() and 0xFF) shl 8) or ((vp8x[6].toInt() and 0xFF) shl 16))
+                        height = 1 + ((vp8x[7].toInt() and 0xFF) or ((vp8x[8].toInt() and 0xFF) shl 8) or ((vp8x[9].toInt() and 0xFF) shl 16))
+                    }
+                    "ANIM" -> hasAnim = true
+                    "ANMF" -> frameCount++
+                }
+                offset += 8L + size + (size and 1L)
+            }
+            if (width == 0 || height == 0) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                width = opts.outWidth.coerceAtLeast(0)
+                height = opts.outHeight.coerceAtLeast(0)
+            }
+            WebpInfo(
+                width = width,
+                height = height,
+                frameCount = if (hasAnim) frameCount else 1,
+                animated = hasAnim && frameCount >= 2
+            )
+        }
+    }.getOrDefault(WebpInfo())
+
+    fun isAnimatedWebp(file: File): Boolean = readWebpInfo(file).animated
+
+    private fun decodeStaticBitmap(source: File): Bitmap {
+        if (Build.VERSION.SDK_INT >= 28) {
+            runCatching {
+                val imageSource = ImageDecoder.createSource(source)
+                return ImageDecoder.decodeBitmap(imageSource) { decoder, _, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                }
+            }
+        }
+        return BitmapFactory.decodeFile(source.absolutePath)
+            ?: error("This image could not be decoded. Try a JPG, PNG, HEIC, or static WebP.")
     }
 
     private fun encodeFrames(
@@ -129,10 +298,15 @@ object AnimatedStickerEngine {
                 ),
                 preset = WebPPreset.WEBP_PRESET_PICTURE
             )
-            frames.forEach { frame ->
-                encoder.addFrame(frame.timestampMs, frame.bitmap)
+            // Guarantee strictly increasing timestamps >= 8ms apart (WhatsApp spec).
+            var lastTs = -MIN_FRAME_DURATION_MS
+            frames.forEachIndexed { index, frame ->
+                val ts = if (index == 0) 0L else maxOf(frame.timestampMs, lastTs + MIN_FRAME_DURATION_MS)
+                lastTs = ts
+                encoder.addFrame(ts, frame.bitmap)
             }
-            encoder.assemble(durationMs.toLong(), Uri.fromFile(output))
+            val finalDuration = maxOf(durationMs.toLong(), lastTs + MIN_FRAME_DURATION_MS)
+            encoder.assemble(finalDuration, Uri.fromFile(output))
         } finally {
             encoder.release()
         }
@@ -144,6 +318,7 @@ object AnimatedStickerEngine {
             try { drawable.duration.takeIf { it > 0 } ?: 1_000 }
             finally { drawable.recycle() }
         }.getOrNull()?.let { return it }
+        @Suppress("DEPRECATION")
         val movie = Movie.decodeFile(file.absolutePath)
             ?: throw IllegalArgumentException("This GIF is invalid or cannot be decoded.")
         return movie.duration().takeIf { it > 0 } ?: 1_000
@@ -152,86 +327,95 @@ object AnimatedStickerEngine {
     private fun videoDuration(file: File): Int {
         val failures = mutableListOf<Throwable>()
         runCatching {
-            MediaMetadataRetriever().let { retriever ->
-                try {
-                    retriever.setDataSource(file.absolutePath)
-                    val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull() ?: 0L
-                    if (duration > 0L) return duration.coerceAtMost(MAX_DURATION_MS.toLong()).toInt()
-                } finally { retriever.release() }
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: 0L
+                if (duration > 0L) return duration.toInt()
+            } finally {
+                retriever.release()
             }
         }.onFailure { failures += it }
 
-        // Read the MP4 track directly. A valid track can exist even when the
-        // container omits duration metadata, so do not reject it prematurely.
         runCatching {
-            MediaExtractor().let { extractor ->
-                try {
-                    extractor.setDataSource(file.absolutePath)
-                    for (index in 0 until extractor.trackCount) {
-                        val format = extractor.getTrackFormat(index)
-                        val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                        if (!mime.startsWith("video/")) continue
-                        val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION))
-                            format.getLong(MediaFormat.KEY_DURATION) else 0L
-                        if (durationUs > 0L) {
-                            return (durationUs / 1_000L).coerceIn(MIN_DURATION_MS.toLong(), MAX_DURATION_MS.toLong()).toInt()
-                        }
-                        extractor.selectTrack(index)
-                        var lastSampleUs = 0L
-                        var samples = 0
-                        while (extractor.sampleTime >= 0L && samples < 2_000 && lastSampleUs < MAX_DURATION_MS * 1_000L) {
-                            lastSampleUs = extractor.sampleTime
-                            samples++
-                            if (!extractor.advance()) break
-                        }
-                        if (lastSampleUs > 0L) {
-                            return (lastSampleUs / 1_000L).coerceIn(MIN_DURATION_MS.toLong(), MAX_DURATION_MS.toLong()).toInt()
-                        }
-                        // Track metadata is enough to attempt MediaCodec decoding;
-                        // some short X loops report no duration/sample timestamps.
-                        return 2_000
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+                for (index in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(index)
+                    val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (!mime.startsWith("video/")) continue
+                    val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                        format.getLong(MediaFormat.KEY_DURATION)
+                    } else 0L
+                    if (durationUs > 0L) {
+                        return (durationUs / 1_000L).coerceAtLeast(MIN_DURATION_MS.toLong()).toInt()
                     }
-                    throw IllegalArgumentException("MP4 container has no video track (tracks=${extractor.trackCount}).")
-                } finally { extractor.release() }
+                    extractor.selectTrack(index)
+                    var lastSampleUs = 0L
+                    var samples = 0
+                    while (extractor.sampleTime >= 0L && samples < 2_000 && lastSampleUs < MAX_DURATION_MS * 1_000L) {
+                        lastSampleUs = extractor.sampleTime
+                        samples++
+                        if (!extractor.advance()) break
+                    }
+                    if (lastSampleUs > 0L) {
+                        return (lastSampleUs / 1_000L).coerceAtLeast(MIN_DURATION_MS.toLong()).toInt()
+                    }
+                    return 2_000
+                }
+                throw IllegalArgumentException("Container has no video track.")
+            } finally {
+                extractor.release()
             }
         }.onFailure { failures += it }
 
-        val details = failures.joinToString("; ") { error ->
-            "${error.javaClass.simpleName}: ${error.message ?: "no detail"}"
-        }.ifBlank { "No video track metadata was available." }
         throw IllegalArgumentException(
-            "Cannot inspect this downloaded video ( ${file.length()} bytes ). Decoder details: $details",
+            "Cannot read video duration (${file.length()} bytes).",
             failures.firstOrNull()
         )
     }
 
-    private fun decodeTimedFrames(file: File, mime: String, durationMs: Int): List<TimedFrame> {
-        return when {
-            isGif(file, mime) -> decodeGifFrames(file, durationMs)
-            isVideo(file, mime) -> decodeVideoFrames(file, durationMs)
-            else -> {
-                val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                    ?: error("Unsupported image. Import a GIF, PNG, JPG or WebP.")
-                try {
-                    val normalized = normalize(bitmap)
-                    listOf(
-                        TimedFrame(normalized, 0L),
-                        TimedFrame(normalized.copy(Bitmap.Config.ARGB_8888, false), 500L)
-                    )
-                } finally { bitmap.recycle() }
+    private fun decodeTimedFrames(
+        file: File,
+        mime: String,
+        startMs: Int,
+        endMs: Int,
+        durationMs: Int,
+        framing: FramingMode,
+        maxFrames: Int
+    ): List<TimedFrame> = when {
+        isGif(file, mime) -> decodeGifFrames(file, startMs, endMs, framing, maxFrames)
+        isVideo(file, mime) -> decodeVideoFrames(file, startMs, durationMs, framing, maxFrames)
+        else -> {
+            val bitmap = decodeStaticBitmap(file)
+            try {
+                val normalized = placeOnCanvas(bitmap, framing)
+                listOf(
+                    TimedFrame(normalized, 0L),
+                    TimedFrame(normalized.copy(Bitmap.Config.ARGB_8888, false), 500L)
+                )
+            } finally {
+                bitmap.recycle()
             }
         }
     }
 
-    private fun decodeGifFrames(file: File, maxDurationMs: Int): List<TimedFrame> {
+    private fun decodeGifFrames(
+        file: File,
+        startMs: Int,
+        endMs: Int,
+        framing: FramingMode,
+        maxFrames: Int
+    ): List<TimedFrame> {
         val primary = runCatching {
             val drawable = GifDrawable(file)
             try {
                 val totalFrames = drawable.numberOfFrames.coerceAtLeast(1)
                 if (totalFrames <= 1) {
                     val single = drawable.seekToFrameAndGet(0)
-                    val normalized = try { normalize(single) } finally {
+                    val normalized = try { placeOnCanvas(single, framing) } finally {
                         if (!single.isRecycled) single.recycle()
                     }
                     return@runCatching listOf(
@@ -239,31 +423,33 @@ object AnimatedStickerEngine {
                         TimedFrame(normalized.copy(Bitmap.Config.ARGB_8888, false), 500L)
                     )
                 }
-                val indexes = ArrayList<Int>()
-                val timestamps = ArrayList<Long>()
+
+                val entries = ArrayList<Pair<Int, Long>>()
                 var cursor = 0L
                 for (index in 0 until totalFrames) {
-                    if (cursor >= maxDurationMs) break
-                    indexes += index
-                    timestamps += cursor
-                    val delay = drawable.getFrameDuration(index).takeIf { it > 0 } ?: 100
+                    val delay = drawable.getFrameDuration(index).takeIf { it >= MIN_FRAME_DURATION_MS } ?: 100
+                    if (cursor >= endMs) break
+                    if (cursor >= startMs) {
+                        entries += index to (cursor - startMs)
+                    }
                     cursor += delay.toLong()
                 }
-                val selected = selectEvenly(indexes, MAX_FRAMES)
+                if (entries.isEmpty()) entries += 0 to 0L
+
+                val selected = selectEvenlyItems(entries, maxFrames)
                 val frames = ArrayList<TimedFrame>(selected.size)
                 try {
-                    selected.forEach { index ->
+                    selected.forEach { (index, relativeTs) ->
                         val decoded = drawable.seekToFrameAndGet(index)
-                        val normalized = try { normalize(decoded) } finally {
+                        val normalized = try { placeOnCanvas(decoded, framing) } finally {
                             if (!decoded.isRecycled) decoded.recycle()
                         }
-                        frames += TimedFrame(normalized, timestamps[indexes.indexOf(index)])
+                        frames += TimedFrame(normalized, relativeTs)
                     }
-                    if (frames.size < 2 && frames.isNotEmpty()) {
+                    if (frames.size < 2) {
                         val first = frames.first().bitmap
                         frames += TimedFrame(first.copy(Bitmap.Config.ARGB_8888, false), 500L)
                     }
-                    require(frames.size >= 2) { "This GIF contains fewer than two usable frames." }
                     frames
                 } catch (error: Throwable) {
                     frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
@@ -274,7 +460,7 @@ object AnimatedStickerEngine {
             }
         }
         return primary.getOrElse { primaryError ->
-            runCatching { decodeGifWithMovie(file, maxDurationMs) }.getOrElse { fallbackError ->
+            runCatching { decodeGifWithMovie(file, startMs, endMs - startMs, framing, maxFrames) }.getOrElse { fallbackError ->
                 fallbackError.addSuppressed(primaryError)
                 throw IllegalArgumentException(
                     "This GIF could not be decoded. Try importing the original GIF file again.",
@@ -284,30 +470,41 @@ object AnimatedStickerEngine {
         }
     }
 
-    private fun decodeGifWithMovie(file: File, durationMs: Int): List<TimedFrame> {
+    @Suppress("DEPRECATION")
+    private fun decodeGifWithMovie(
+        file: File,
+        startMs: Int,
+        durationMs: Int,
+        framing: FramingMode,
+        maxFrames: Int
+    ): List<TimedFrame> {
         val movie = Movie.decodeFile(file.absolutePath)
-            ?: throw IllegalArgumentException("Could not decode this GIF with either decoder. Try another GIF file.")
-        val duration = movie.duration().takeIf { it > 0 } ?: durationMs
-        val count = minOf(MAX_FRAMES, maxOf(2, duration.coerceAtMost(durationMs) * VIDEO_FPS / 1_000))
-        val result = ArrayList<TimedFrame>(count)
+            ?: throw IllegalArgumentException("Could not decode this GIF with either decoder.")
+        val safeDuration = durationMs.coerceAtLeast(MIN_DURATION_MS)
+        val count = minOf(maxFrames, maxOf(2, safeDuration * VIDEO_FPS / 1_000))
         val sourceWidth = movie.width().coerceAtLeast(1)
         val sourceHeight = movie.height().coerceAtLeast(1)
-        val scale = minOf(SIZE.toFloat() / sourceWidth, SIZE.toFloat() / sourceHeight)
+        val scale = if (framing == FramingMode.CROP) {
+            maxOf(SIZE.toFloat() / sourceWidth, SIZE.toFloat() / sourceHeight)
+        } else {
+            minOf(SIZE.toFloat() / sourceWidth, SIZE.toFloat() / sourceHeight)
+        }
         val left = (SIZE - sourceWidth * scale) / 2f
         val top = (SIZE - sourceHeight * scale) / 2f
+        val result = ArrayList<TimedFrame>(count)
         repeat(count) { index ->
-            val timestamp = index.toLong() * duration.coerceAtMost(durationMs) / count
-            movie.setTime(timestamp.toInt())
+            val relTs = index.toLong() * safeDuration / count
+            movie.setTime((startMs + relTs).toInt())
             val frame = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             try {
                 val canvas = Canvas(frame)
-                canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                 canvas.save()
                 canvas.translate(left, top)
                 canvas.scale(scale, scale)
                 movie.draw(canvas, 0f, 0f)
                 canvas.restore()
-                result += TimedFrame(frame, timestamp)
+                result += TimedFrame(frame, relTs)
             } catch (error: Exception) {
                 frame.recycle()
                 result.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
@@ -317,56 +514,70 @@ object AnimatedStickerEngine {
         return result
     }
 
-    private fun decodeVideoFrames(file: File, durationMs: Int): List<TimedFrame> {
+    private fun decodeVideoFrames(
+        file: File,
+        startMs: Int,
+        durationMs: Int,
+        framing: FramingMode,
+        maxFrames: Int
+    ): List<TimedFrame> {
         val retrieverFailure: Throwable
         val frames = ArrayList<TimedFrame>()
         try {
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(file.absolutePath)
-                val count = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
+                val count = minOf(maxFrames, maxOf(2, durationMs * VIDEO_FPS / 1_000))
                 var last: Bitmap? = null
-                val safeDurationUs = (durationMs.toLong() * 1_000L - 40_000L).coerceAtLeast(0L)
+                val startUs = startMs.toLong() * 1_000L
+                val safeSpanUs = (durationMs.toLong() * 1_000L - 40_000L).coerceAtLeast(0L)
                 repeat(count) { index ->
-                    val timestampUs = if (count > 1) index.toLong() * safeDurationUs / (count - 1) else 0L
+                    val relUs = if (count > 1) index.toLong() * safeSpanUs / (count - 1) else 0L
+                    val timestampUs = startUs + relUs
                     val decoded = if (Build.VERSION.SDK_INT >= 28) {
-                        runCatching { retriever.getScaledFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST, SIZE, SIZE) }
-                            .getOrNull() ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        runCatching {
+                            retriever.getScaledFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST, SIZE, SIZE)
+                        }.getOrNull() ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
                     } else {
                         retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST)
                             ?: retriever.getFrameAtTime(timestampUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    } ?: last?.copy(Bitmap.Config.ARGB_8888, true)
+                    } ?: last?.takeIf { !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
                     if (decoded != null) {
-                        val cropped = centerCrop(decoded)
-                        if (decoded !== cropped) decoded.recycle()
-                        last = cropped
-                        frames += TimedFrame(cropped, timestampUs / 1_000L)
+                        val placed = placeOnCanvas(decoded, framing)
+                        if (decoded !== placed) decoded.recycle()
+                        last = placed
+                        frames += TimedFrame(placed, relUs / 1_000L)
                     }
                 }
                 if (frames.size >= 2) return frames
                 frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
-                throw IllegalArgumentException("Android retriever returned fewer than two frames.")
-            } finally { retriever.release() }
+                throw IllegalArgumentException("Retriever returned fewer than two frames.")
+            } finally {
+                retriever.release()
+            }
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
             retrieverFailure = error
         }
 
-        // Independent platform decoder path: MediaExtractor feeds MediaCodec,
-        // and decoded YUV output images are converted to RGB bitmaps.
         return try {
-            decodeVideoWithMediaCodec(file, durationMs)
+            decodeVideoWithMediaCodec(file, startMs, durationMs, framing, maxFrames)
         } catch (codecError: Throwable) {
             codecError.addSuppressed(retrieverFailure)
             throw IllegalArgumentException(
-                "Video decoding failed. MediaCodec: ${codecError.javaClass.simpleName}: ${codecError.message}; " +
-                    "MediaMetadataRetriever: ${retrieverFailure.javaClass.simpleName}: ${retrieverFailure.message}",
+                "Video decoding failed: ${codecError.message ?: retrieverFailure.message}",
                 codecError
             )
         }
     }
 
-    private fun decodeVideoWithMediaCodec(file: File, durationMs: Int): List<TimedFrame> {
+    private fun decodeVideoWithMediaCodec(
+        file: File,
+        startMs: Int,
+        durationMs: Int,
+        framing: FramingMode,
+        maxFrames: Int
+    ): List<TimedFrame> {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         val frames = ArrayList<TimedFrame>()
@@ -382,7 +593,7 @@ object AnimatedStickerEngine {
                     break
                 }
             }
-            require(track >= 0) { "No decodable video track found in MP4." }
+            require(track >= 0) { "No decodable video track found." }
             val trackFormat = format ?: error("Video track format is unavailable.")
             val mime = trackFormat.getString(MediaFormat.KEY_MIME)!!
             val codec = MediaCodec.createDecoderByType(mime)
@@ -390,14 +601,20 @@ object AnimatedStickerEngine {
             codec.configure(trackFormat, null, null, 0)
             codec.start()
             extractor.selectTrack(track)
+            if (startMs > 0) {
+                extractor.seekTo(startMs.toLong() * 1_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
 
+            val startUs = startMs.toLong() * 1_000L
+            val endUs = startUs + durationMs.toLong() * 1_000L
             val info = BufferInfo()
             var inputEnded = false
             var outputEnded = false
-            var nextTargetUs = 0L
-            val targetFrameCount = minOf(MAX_FRAMES, maxOf(2, durationMs * VIDEO_FPS / 1_000))
+            var nextTargetUs = startUs
+            val targetFrameCount = minOf(maxFrames, maxOf(2, durationMs * VIDEO_FPS / 1_000))
             val intervalUs = (durationMs.toLong() * 1_000L / (targetFrameCount - 1)).coerceAtLeast(1L)
             var iterations = 0
+
             while (!outputEnded && frames.size < targetFrameCount && iterations++ < 200_000) {
                 if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
@@ -405,7 +622,7 @@ object AnimatedStickerEngine {
                         val input = codec.getInputBuffer(inputIndex)!!
                         input.clear()
                         val size = extractor.readSampleData(input, 0)
-                        if (size < 0) {
+                        if (size < 0 || extractor.sampleTime > endUs) {
                             codec.queueInputBuffer(inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputEnded = true
                         } else {
@@ -414,27 +631,26 @@ object AnimatedStickerEngine {
                         }
                     }
                 }
-
                 val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
-                when {
-                    outputIndex >= 0 -> {
-                        if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < MAX_FRAMES) {
-                            val image = codec.getOutputImage(outputIndex)
-                            if (image != null) {
-                                try {
-                                    val bitmap = imageToBitmap(image)
-                                    frames += TimedFrame(centerCrop(bitmap).also { bitmap.recycle() }, info.presentationTimeUs / 1_000L)
-                                    nextTargetUs = info.presentationTimeUs + intervalUs
-                                } finally { image.close() }
+                if (outputIndex >= 0) {
+                    if (info.size > 0 && info.presentationTimeUs >= nextTargetUs && frames.size < maxFrames) {
+                        val image = codec.getOutputImage(outputIndex)
+                        if (image != null) {
+                            try {
+                                val raw = imageToBitmap(image)
+                                val placed = try { placeOnCanvas(raw, framing) } finally { raw.recycle() }
+                                frames += TimedFrame(placed, ((info.presentationTimeUs - startUs) / 1_000L).coerceAtLeast(0L))
+                                nextTargetUs = info.presentationTimeUs + intervalUs
+                            } finally {
+                                image.close()
                             }
                         }
-                        outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                        codec.releaseOutputBuffer(outputIndex, false)
                     }
-                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
+                    outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(outputIndex, false)
                 }
             }
-            require(frames.size >= 2) { "MediaCodec decoded only ${frames.size} usable frame(s) from $mime." }
+            require(frames.size >= 2) { "MediaCodec decoded only ${frames.size} frame(s)." }
             return frames
         } catch (error: Throwable) {
             frames.forEach { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
@@ -447,8 +663,8 @@ object AnimatedStickerEngine {
     }
 
     private fun imageToBitmap(image: Image): Bitmap {
-        require(image.format == android.graphics.ImageFormat.YUV_420_888) {
-            "Unsupported decoder output image format: ${image.format}."
+        require(image.format == ImageFormat.YUV_420_888) {
+            "Unsupported decoder output format: ${image.format}."
         }
         val width = image.width
         val height = image.height
@@ -461,85 +677,58 @@ object AnimatedStickerEngine {
         val pixels = IntArray(width * height)
         for (row in 0 until height) {
             for (col in 0 until width) {
-                val y = yBuffer.get(row * yPlane.rowStride + col * yPlane.pixelStride).toInt() and 0xff
+                val y = yBuffer.get(row * yPlane.rowStride + col * yPlane.pixelStride).toInt() and 0xFF
                 val uvRow = row / 2
                 val uvCol = col / 2
-                val u = (uBuffer.get(uvRow * uPlane.rowStride + uvCol * uPlane.pixelStride).toInt() and 0xff) - 128
-                val v = (vBuffer.get(uvRow * vPlane.rowStride + uvCol * vPlane.pixelStride).toInt() and 0xff) - 128
+                val u = (uBuffer.get(uvRow * uPlane.rowStride + uvCol * uPlane.pixelStride).toInt() and 0xFF) - 128
+                val v = (vBuffer.get(uvRow * vPlane.rowStride + uvCol * vPlane.pixelStride).toInt() and 0xFF) - 128
                 val yy = (y - 16).coerceAtLeast(0)
                 val r = ((298 * yy + 409 * v + 128) shr 8).coerceIn(0, 255)
                 val g = ((298 * yy - 100 * u - 208 * v + 128) shr 8).coerceIn(0, 255)
                 val b = ((298 * yy + 516 * u + 128) shr 8).coerceIn(0, 255)
-                pixels[row * width + col] = (0xff shl 24) or (r shl 16) or (g shl 8) or b
+                pixels[row * width + col] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
         return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
-    private fun selectEvenly(values: List<Int>, maxCount: Int): List<Int> {
+    private fun <T> selectEvenlyItems(values: List<T>, maxCount: Int): List<T> {
         if (values.size <= maxCount) return values
         return (0 until maxCount).map { index ->
             values[(index.toLong() * values.size / maxCount).toInt().coerceAtMost(values.lastIndex)]
         }
     }
 
-    private fun normalize(source: Bitmap): Bitmap {
+    private fun placeOnCanvas(source: Bitmap, framing: FramingMode): Bitmap {
         val target = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(target)
-        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-        val scale = minOf(SIZE.toFloat() / source.width.coerceAtLeast(1), SIZE.toFloat() / source.height.coerceAtLeast(1))
-        val width = (source.width * scale).toInt().coerceAtLeast(1)
-        val height = (source.height * scale).toInt().coerceAtLeast(1)
-        val left = (SIZE - width) / 2
-        val top = (SIZE - height) / 2
-        canvas.drawBitmap(source, null, Rect(left, top, left + width, top + height),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        return target
-    }
+        canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    private fun centerCrop(source: Bitmap): Bitmap {
-        val side = minOf(source.width, source.height)
-        val left = (source.width - side) / 2
-        val top = (source.height - side) / 2
-        val target = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(target)
-        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
-        canvas.drawBitmap(source, Rect(left, top, left + side, top + side), Rect(0, 0, SIZE, SIZE),
-            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        if (framing == FramingMode.CROP) {
+            val side = minOf(source.width, source.height).coerceAtLeast(1)
+            val left = (source.width - side) / 2
+            val top = (source.height - side) / 2
+            canvas.drawBitmap(source, Rect(left, top, left + side, top + side), Rect(0, 0, SIZE, SIZE), paint)
+        } else {
+            val scale = minOf(
+                SIZE.toFloat() / source.width.coerceAtLeast(1),
+                SIZE.toFloat() / source.height.coerceAtLeast(1)
+            )
+            val width = (source.width * scale).toInt().coerceAtLeast(1)
+            val height = (source.height * scale).toInt().coerceAtLeast(1)
+            val left = (SIZE - width) / 2
+            val top = (SIZE - height) / 2
+            canvas.drawBitmap(source, null, Rect(left, top, left + width, top + height), paint)
+        }
         return target
     }
 
     private fun validateAnimatedWebp(file: File) {
         val length = file.length()
-        require(length >= 40L) { "The encoder returned an empty or incomplete WebP." }
-        file.inputStream().use { input ->
-            val header = ByteArray(12)
-            require(input.read(header) == 12 &&
-                String(header, 0, 4, Charsets.US_ASCII) == "RIFF" &&
-                String(header, 8, 4, Charsets.US_ASCII) == "WEBP") {
-                "The encoder did not create a WebP file."
-            }
-            var offset = 12L
-            var animation = false
-            var frameCount = 0
-            while (offset + 8L <= length) {
-                input.channel.position(offset)
-                val chunk = ByteArray(8)
-                if (input.read(chunk) != 8) break
-                val type = String(chunk, 0, 4, Charsets.US_ASCII)
-                val size = (chunk[4].toLong() and 255) or
-                    ((chunk[5].toLong() and 255) shl 8) or
-                    ((chunk[6].toLong() and 255) shl 16) or
-                    ((chunk[7].toLong() and 255) shl 24)
-                require(size >= 0 && offset + 8L + size <= length) { "Corrupt WebP chunk." }
-                if (type == "ANIM") animation = true
-                if (type == "ANMF") frameCount++
-                offset += 8L + size + (size and 1L)
-            }
-            require(animation && frameCount >= 2) {
-                "Encoder output was a still image, not an animated WebP."
-            }
-        }
+        require(length >= 40L) { "Encoder returned an empty or incomplete WebP." }
+        val info = readWebpInfo(file)
+        require(info.animated) { "Encoder output was a still image, not an animated WebP." }
     }
 
     private fun isGif(file: File, mime: String): Boolean =
@@ -551,5 +740,6 @@ object AnimatedStickerEngine {
         }.getOrDefault(false)
 
     private fun isVideo(file: File, mime: String): Boolean =
-        mime.startsWith("video/", true) || file.extension.lowercase() in setOf("mp4", "webm", "m4v", "3gp", "mov")
+        mime.startsWith("video/", true) ||
+            file.extension.lowercase() in setOf("mp4", "webm", "m4v", "3gp", "mov")
 }
