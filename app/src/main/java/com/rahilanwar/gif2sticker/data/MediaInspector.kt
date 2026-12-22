@@ -126,23 +126,26 @@ object MediaInspector {
         return bitmap
     }
 
-    private fun extractVideoThumbnail(file: File): Bitmap? = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
-                .onFailure { retriever.setDataSource(file.absolutePath) }
-            val raw = if (Build.VERSION.SDK_INT >= 27) {
-                runCatching {
-                    retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_THUMB_PX, MAX_THUMB_PX)
-                }.getOrNull() ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } else {
-                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } ?: return@runCatching null
-            scaleDown(raw, MAX_THUMB_PX)
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }.getOrNull()
+    private fun extractVideoThumbnail(file: File): Bitmap? {
+        val fromRetriever = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
+                    .onFailure { retriever.setDataSource(file.absolutePath) }
+                val raw = if (Build.VERSION.SDK_INT >= 27) {
+                    runCatching {
+                        retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_THUMB_PX, MAX_THUMB_PX)
+                    }.getOrNull() ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } else {
+                    retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } ?: return@runCatching null
+                scaleDown(raw, MAX_THUMB_PX)
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrNull()
+        return fromRetriever ?: AnimatedStickerEngine.decodeThumbnailWithMp4Demuxer(file, MAX_THUMB_PX)
+    }
 
     private fun extractGifThumbnail(file: File): Bitmap? = runCatching {
         val drawable = GifDrawable(file)
