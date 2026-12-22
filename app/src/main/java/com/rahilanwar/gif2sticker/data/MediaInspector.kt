@@ -129,7 +129,8 @@ object MediaInspector {
     private fun extractVideoThumbnail(file: File): Bitmap? = runCatching {
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(file.absolutePath)
+            runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
+                .onFailure { retriever.setDataSource(file.absolutePath) }
             val raw = if (Build.VERSION.SDK_INT >= 27) {
                 runCatching {
                     retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MAX_THUMB_PX, MAX_THUMB_PX)
@@ -212,7 +213,8 @@ object MediaInspector {
             mime.startsWith("video/", true) -> runCatching {
                 val retriever = MediaMetadataRetriever()
                 try {
-                    retriever.setDataSource(file.absolutePath)
+                    runCatching { java.io.FileInputStream(file).use { retriever.setDataSource(it.fd) } }
+                        .onFailure { retriever.setDataSource(file.absolutePath) }
                     val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                     val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                     val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
