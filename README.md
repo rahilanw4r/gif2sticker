@@ -1,57 +1,130 @@
+<div align="center">
+
 # Gif2Sticker
 
-A clean, local-first Android app for converting X GIFs, videos, and photos into smooth WhatsApp-ready animated WebP stickers — free, open-source, with no accounts, ads, or tracking.
+**Turn X GIFs, videos & photos into smooth WhatsApp stickers.**
 
-- **Download latest APK**: [GitHub Releases](https://github.com/rahilanw4r/gif2sticker/releases)
-- **Website & Privacy Policy**: [rahilanw4r.github.io/gif2sticker](https://rahilanw4r.github.io/gif2sticker/) · [Privacy Policy](https://rahilanw4r.github.io/gif2sticker/privacy.html)
-- **Official Announcements**: [t.me/BootScreenLabs](https://t.me/BootScreenLabs)
-- **Suggestions & Feedback**: [t.me/BootScreenLabsChat](https://t.me/BootScreenLabsChat)
-- **Developer / Bug Reports**: [t.me/RahilAnw4r](https://t.me/RahilAnw4r)
-- **Support**: [Buy me a coffee](https://buymeacoffee.com/rahilanwar)
+Free, open-source, local-first Android app — no accounts, no ads, no tracking.
 
-## Features (v0.6.0)
+[![Android CI](https://github.com/rahilanw4r/gif2sticker/actions/workflows/android-ci.yml/badge.svg)](https://github.com/rahilanw4r/gif2sticker/actions/workflows/android-ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/rahilanw4r/gif2sticker?label=release&color=10b981)](https://github.com/rahilanw4r/gif2sticker/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)
 
-- **X & Direct URL Downloader**: Paste any public X post link (resolved via FxTwitter with VXTwitter fallback) or a direct `.gif`, `.mp4`, `.webm`, `.png`, `.jpg`, or `.webp` URL.
-- **Built-in MP4 Demuxer**: Pure-Kotlin ISO BMFF demuxer fallback (`Mp4Demuxer`) ensures X GIF MP4s decode smoothly even on Android devices where `MediaExtractor` or `MediaMetadataRetriever` fail to expose tracks.
-- **Save Original GIFs & Clips**: Tap the download icon on any queued item to save the original GIF/MP4/image straight to your phone's Files or Downloads.
-- **Smooth Animated WebP Engine**: Normalizes output to 512 × 512 (up to 10 seconds, 24 fps target), uses delta compression (`minimizeSize`), sorts frames by timestamp, and adaptively fits WhatsApp's 500 KB limit.
-- **Async Cached Thumbnails**: Real frame thumbnails for queued X GIFs, videos, GIFs, and WebP stickers decoded off the main thread.
-- **WhatsApp Sticker Packs**: Separate animated and static packs exposed through WhatsApp's `ContentProvider` (3–30 stickers per pack), with one-tap **Add to WhatsApp** pinned at the top of **Library**.
-- **Sticker Inspector**: Tap any sticker in **Library** to preview live looping WebP over Checker / Dark / Light backdrops, inspect dimensions/size/frame count, share, save WebP, or delete.
-- **Modern Dark UI**: Graphite obsidian aesthetic, floating pill navigation (**Studio**, **Library**, **Settings**), custom vector icons, and a clean folded-sticker launcher/splash icon.
+**[Download APK](https://github.com/rahilanw4r/gif2sticker/releases/latest)** · **[Website](https://rahilanw4r.github.io/gif2sticker/)** · **[Privacy Policy](https://rahilanw4r.github.io/gif2sticker/privacy.html)** · **[WhatsApp Channel](https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L)**
 
-## How to use
+</div>
 
-1. **Paste a link or import** — Drop any public X post link, direct `.gif` URL, or tap **Import** to pick media from your device.
-2. **Save or convert** — Tap the download icon to save the original GIF/media to Files, or tap **Make** (**Convert all** for multiple items) to create a WhatsApp sticker.
-3. **Collect 3 or more** — WhatsApp packs require at least 3 animated or 3 static stickers (up to 30 per pack).
-4. **Add to WhatsApp** — Open **Library** and tap **Add animated pack to WhatsApp** (or **Add photo pack to WhatsApp**) at the top.
+---
 
-## Known limitations
+## Features
 
-- X downloads rely on third-party public metadata providers (FxTwitter / VXTwitter), which can change availability or rate-limit requests.
-- Video inputs are center-cropped to 512 × 512; GIFs and still images are fitted within the square canvas with transparency preserved when present. Automatic background removal is not included.
-- Static and animated stickers are exposed as separate WhatsApp packs (WhatsApp does not allow mixing them in a single pack).
+- **X & Direct URL Downloader** — Paste any public X (Twitter) post link (resolved via FxTwitter with VXTwitter fallback) or a direct `.gif`, `.mp4`, `.webm`, `.png`, `.jpg`, or `.webp` URL.
+- **Built-in MP4 Demuxer** — Pure-Kotlin ISO BMFF demuxer (`Mp4Demuxer`) with `ctts` B-frame PTS ordering so X GIF MP4s decode and animate smoothly even on devices where Android's `MediaExtractor` struggles.
+- **Save Original GIFs & Clips** — Tap the download icon on any queued item to save the original GIF, video, or image straight to your phone's Files / Downloads.
+- **Fast, Smooth Animated WebP Engine** — Normalizes output to 512 × 512 (up to 10 s, 20 fps target for video) using a fast adaptive size-ratio pass plan (`method = 2`) that fits WhatsApp's 500 KB sticker limit without choppy playback.
+- **One-Tap WhatsApp Sticker Packs** — Separate animated and photo packs exposed via WhatsApp's `ContentProvider` (3–30 stickers per pack), with a live **1 · 2 · 3** readiness bar at the top of **Library**.
+- **Sticker Inspector** — Tap any sticker to preview live looping WebP over Checker, Dark, or Light backdrops, inspect dimensions/size/frame count, share, save, or delete.
+- **Light & Dark Mode** — Persisted theme toggle right in the **Studio**, **Library**, and **Settings** screens.
+- **Cancel Anytime** — Stop running downloads, imports, or sticker conversions cleanly with one tap.
+- **100% On-Device** — Media stays in app-private storage; conversion runs completely offline with zero ads, accounts, or analytics.
 
-## Build & test
+---
 
-Requirements: JDK 17+, Android SDK Platform 35, Android Build Tools 35.0.0, Gradle 8.9.
+## Download & Install
+
+1. Grab the latest APK from **[GitHub Releases](https://github.com/rahilanw4r/gif2sticker/releases/latest)**.
+2. Open the downloaded `.apk` on Android 8.0+ (allow *Install unknown apps* for your browser/file manager if prompted).
+3. Launch **Gif2Sticker** — optional SHA-256 checksums are attached to every release for verification.
+
+> **Note:** Official builds are published only from [this repository's Releases page](https://github.com/rahilanw4r/gif2sticker/releases).
+
+---
+
+## How to Use
+
+1. **Paste a link or import** — Drop a public X post link or direct media URL into **Studio**, or tap **Import** to pick a GIF, video, or photo from your device.
+2. **Save or convert** — Tap the download icon to save the original media to Files, or tap **Make** (**Convert all** for multiple items) to create a WhatsApp sticker. Tap **Cancel** anytime to stop.
+3. **Collect 3 or more** — WhatsApp requires at least 3 animated or 3 static stickers per pack (up to 30). Track progress with the **1 · 2 · 3** bar in **Library**.
+4. **Add to WhatsApp** — Open **Library**, choose your filter (**Animated** or **Static**), and tap **Add animated pack to WhatsApp** or **Add photo pack to WhatsApp**.
+
+---
+
+## Project Structure
+
+```text
+app/src/main/java/com/rahilanwar/gif2sticker/
+├── AnimatedStickerEngine.kt     # GIF/video/photo → 512×512 WebP encoder
+├── MainActivity.kt              # Edge-to-edge host, file picker, theme state
+├── StickerContentProvider.kt    # WhatsApp sticker pack ContentProvider
+├── XMediaResolver.kt            # FxTwitter / VXTwitter URL resolver
+├── data/
+│   ├── LibraryModels.kt         # Media/sticker index & preferences store
+│   ├── MediaInspector.kt        # MIME detection, size formatting, metadata
+│   ├── Mp4Demuxer.kt            # Pure-Kotlin ISO BMFF demuxer with ctts support
+│   └── XMediaDownloader.kt      # Resilient HTTP downloader & validator
+└── ui/
+    ├── Components.kt            # Shared cards, status banner, cancel action
+    ├── Gif2StickerApp.kt        # Studio, Library & navigation shell
+    ├── Icons.kt                 # Custom vector icons
+    ├── SettingsScreen.kt        # Theme switch, guide, community & links
+    ├── StickerPreviewDialog.kt  # Live WebP inspector with backdrops
+    └── theme/Theme.kt           # Dynamic Dark & Light color palettes
+```
+
+---
+
+## Build & Test
+
+**Requirements:** JDK 17+, Android SDK Platform 35, Build Tools 35.0.0, Gradle 8.9.
 
 ```bash
+git clone https://github.com/rahilanw4r/gif2sticker.git
+cd gif2sticker
 gradle testDebugUnitTest
 gradle assembleDebug
 ```
 
 Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## GitHub Actions & Releases
+### CI & Releases
 
-- Every push to `main` and every pull request runs unit tests and builds a debug APK (retained for 14 days).
-- Pushes to `main` also publish a prerelease APK under [GitHub Releases](https://github.com/rahilanw4r/gif2sticker/releases).
-- Pushing a `v*` tag triggers a signed release build (requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` secrets) and attaches the signed APK plus SHA-256 checksum.
+- Every push to `main` and every pull request runs unit tests and builds a debug APK via [Android CI](.github/workflows/android-ci.yml).
+- Pushes to `main` automatically update the single-APK [`latest` GitHub Release](https://github.com/rahilanw4r/gif2sticker/releases/latest) along with its `.sha256` checksum.
+- Pushing a `v*` tag triggers a signed release build via [Android Release](.github/workflows/android-release.yml) when repository signing secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) are configured.
 
-## Privacy & License
+---
 
-Media stays in app-private storage; conversion runs entirely offline on your device. See the [Privacy Policy](https://rahilanw4r.github.io/gif2sticker/privacy.html) or [`PRIVACY.md`](PRIVACY.md) for details.
+## Known Limitations
 
-Third-party libraries are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Licensed under the [MIT License](LICENSE).
+- X downloads rely on third-party public metadata providers (FxTwitter / VXTwitter), which can change availability or rate-limit requests. Private, deleted, or restricted posts are not supported.
+- Video inputs are center-cropped to 512 × 512; GIFs and still images fit inside the square canvas preserving transparency when present. Automatic background removal is not included.
+- WhatsApp does not allow mixing animated and static stickers in the same pack, so they are exposed as separate packs.
+
+---
+
+## Privacy & Security
+
+- **Privacy Policy:** [rahilanw4r.github.io/gif2sticker/privacy.html](https://rahilanw4r.github.io/gif2sticker/privacy.html) (source in [`PRIVACY.md`](PRIVACY.md))
+- **Security:** See [`SECURITY.md`](SECURITY.md) for reporting vulnerabilities privately.
+- **No servers, ads, or analytics:** Local media never leaves your device unless you explicitly share a sticker or add it to WhatsApp.
+
+---
+
+## Community & Support
+
+- **WhatsApp Stickers Channel:** [Join channel](https://whatsapp.com/channel/0029VbEV7ekADTOF6Zf64j1L)
+- **Official Announcements:** [t.me/BootScreenLabs](https://t.me/BootScreenLabs)
+- **Suggestions & Feedback:** [t.me/BootScreenLabsChat](https://t.me/BootScreenLabsChat)
+- **Developer / Bug Reports:** [t.me/RahilAnw4r](https://t.me/RahilAnw4r) or [GitHub Issues](https://github.com/rahilanw4r/gif2sticker/issues)
+- **Support the project:** [Buy me a coffee](https://buymeacoffee.com/rahilanwar)
+
+---
+
+## Contributing & License
+
+Contributions are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+Third-party libraries are credited in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).  
+Licensed under the [MIT License](LICENSE).

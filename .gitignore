@@ -8,11 +8,14 @@ local.properties
 
 # Log/OS Files
 *.log
+.DS_Store
+Thumbs.db
 
 # Android Studio generated files and folders
 captures/
 .externalNativeBuild/
 .cxx/
+dist/
 *.aab
 *.apk
 output-metadata.json
@@ -24,9 +27,19 @@ misc.xml
 deploymentTargetDropDown.xml
 render.experimental.xml
 
-# Keystore files
+# Keystore & signing files
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+
+# Environment & secrets
+.env
+.env.*
 
 # Google Services (e.g. APIs or Firebase)
 google-services.json
