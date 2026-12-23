@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a crash, broken download, or sticker playback issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Paste X link or import file
+        2. Tap Make
+        3. See error...
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: App version
+      placeholder: v0.6.0
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android version & device
+      placeholder: Android 14 / Pixel 7
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error message or screenshot
+      description: Paste any error message shown in the app (avoid sharing private links or personal info).

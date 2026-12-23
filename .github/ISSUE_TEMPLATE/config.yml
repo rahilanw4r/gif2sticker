@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Suggestions & Feedback (Telegram)
+    url: https://t.me/BootScreenLabsChat
+    about: Share ideas or discuss Gif2Sticker with the community.
+  - name: Direct Developer Contact / Bug Reports (Telegram)
+    url: https://t.me/RahilAnw4r
+    about: Reach the developer directly for quick bug reports.
+  - name: Privacy Policy
+    url: https://rahilanw4r.github.io/gif2sticker/privacy.html
+    about: Read how Gif2Sticker handles local data and optional X downloads.
