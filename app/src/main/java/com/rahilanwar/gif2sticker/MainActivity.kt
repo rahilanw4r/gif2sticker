@@ -104,32 +104,41 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
+            var showSplash by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(true)
+            }
             Gif2StickerTheme(darkTheme = darkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = StudioColors.Canvas
                 ) {
-                    Gif2StickerApp(
-                        darkTheme = darkTheme,
-                        onToggleTheme = {
-                            val next = !darkTheme
-                            darkTheme = next
-                            libraryStore.setDarkTheme(next)
-                        },
-                        loadMedia = libraryStore::loadMedia,
-                        loadStickers = libraryStore::loadStickers,
-                        importMedia = ::copyImportedMedia,
-                        downloadFromUrl = { url, onStatus -> downloader.downloadFromUrl(url, onStatus) },
-                        convert = ::convertToSticker,
-                        deleteMedia = libraryStore::removeMedia,
-                        deleteSticker = libraryStore::removeSticker,
-                        shareSticker = ::shareSticker,
-                        exportFile = { path, displayName, _ ->
-                            pendingExportPath = path
-                            exportDocumentLauncher.launch(displayName)
-                        },
-                        addToWhatsApp = ::addToWhatsApp
-                    )
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
+                        Gif2StickerApp(
+                            darkTheme = darkTheme,
+                            onToggleTheme = {
+                                val next = !darkTheme
+                                darkTheme = next
+                                libraryStore.setDarkTheme(next)
+                            },
+                            loadMedia = libraryStore::loadMedia,
+                            loadStickers = libraryStore::loadStickers,
+                            importMedia = ::copyImportedMedia,
+                            downloadFromUrl = { url, onStatus -> downloader.downloadFromUrl(url, onStatus) },
+                            convert = ::convertToSticker,
+                            deleteMedia = libraryStore::removeMedia,
+                            deleteSticker = libraryStore::removeSticker,
+                            shareSticker = ::shareSticker,
+                            exportFile = { path, displayName, _ ->
+                                pendingExportPath = path
+                                exportDocumentLauncher.launch(displayName)
+                            },
+                            addToWhatsApp = ::addToWhatsApp
+                        )
+                        com.rahilanwar.gif2sticker.ui.SplashScreenOverlay(
+                            visible = showSplash,
+                            onFinished = { showSplash = false }
+                        )
+                    }
                 }
             }
         }

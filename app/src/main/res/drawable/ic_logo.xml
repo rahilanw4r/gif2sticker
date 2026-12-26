@@ -4,20 +4,75 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Clean graphite background -->
+
+    <!-- Deep AMOLED card background matching the app surface -->
     <path
-        android:fillColor="#111316"
+        android:fillColor="#141414"
         android:pathData="M0,0H108V108H0Z" />
-    <!-- Centered folded sticker body (matches ic_splash_logo) -->
+
+    <!-- Subtle top-edge ambient sheen -->
     <path
-        android:fillColor="#F2F4F7"
-        android:pathData="M40,29 H68 A11,11 0 0,1 79,40 V58 L58,79 H40 A11,11 0 0,1 29,68 V40 A11,11 0 0,1 40,29 Z" />
-    <!-- Clean motion/play cutout -->
+        android:fillAlpha="0.04"
+        android:fillColor="#22C55E"
+        android:pathData="M54,4 A50,50 0 1,1 53.99,4 Z" />
+
+    <!-- Back translucent emerald sticker frame -->
+    <group
+        android:pivotX="56"
+        android:pivotY="74"
+        android:rotation="-16"
+        android:translateX="-2"
+        android:translateY="-6">
+        <path
+            android:fillAlpha="0.28"
+            android:fillColor="#22C55E"
+            android:pathData="M36,24 H68 A10,10 0 0,1 78,34 V66 A10,10 0 0,1 68,76 H36 A10,10 0 0,1 26,66 V34 A10,10 0 0,1 36,24 Z" />
+    </group>
+
+    <!-- Middle translucent emerald sticker frame -->
+    <group
+        android:pivotX="56"
+        android:pivotY="74"
+        android:rotation="-8"
+        android:translateX="-1"
+        android:translateY="-3">
+        <path
+            android:fillAlpha="0.50"
+            android:fillColor="#22C55E"
+            android:pathData="M36,27 H69 A10,10 0 0,1 79,37 V69 A10,10 0 0,1 69,79 H36 A10,10 0 0,1 26,69 V37 A10,10 0 0,1 36,27 Z" />
+    </group>
+
+    <!-- Front crisp white sticker body with peeled bottom-right corner -->
     <path
-        android:fillColor="#111316"
-        android:pathData="M47,43.5 L63,53.5 L47,63.5 Z" />
-    <!-- Emerald peeled corner fold -->
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,31 H72 A10,10 0 0,1 82,41 V65 L65,82 H41 A10,10 0 0,1 31,72 V41 A10,10 0 0,1 41,31 Z" />
+
+    <!-- Playful winking left eye (rounded vertical oval) -->
     <path
-        android:fillColor="#2EC971"
-        android:pathData="M58,79 V65 A7,7 0 0,1 65,58 H79 Z" />
+        android:fillColor="#141414"
+        android:pathData="M47,48.5 A3,3.9 0 1,1 46.99,48.5 Z" />
+
+    <!-- Playful winking right eye (curved arch) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M59,53.2 Q64,47.6 69,53.2"
+        android:strokeColor="#141414"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+
+    <!-- Smooth smiling mouth -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M45.5,63.2 Q56.5,72.2 67.5,63.2"
+        android:strokeColor="#141414"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+
+    <!-- Refined emerald peeled corner fold -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M65,82 V72 A7,7 0 0,1 72,65 H82 Z" />
+
 </vector>

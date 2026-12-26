@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#141414"
+        android:pathData="M0,0H108V108H0Z" />
+    <!-- Subtle inner hairline glow -->
+    <path
+        android:fillAlpha="0.04"
+        android:fillColor="#22C55E"
+        android:pathData="M54,10 A44,44 0 1,1 53.99,10 Z" />
+</vector>

@@ -11,6 +11,7 @@
     <style name="Theme.Gif2Sticker.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenIconBackgroundColor">#141414</item>
         <item name="postSplashScreenTheme">@style/Theme.Gif2Sticker</item>
     </style>
 </resources>
