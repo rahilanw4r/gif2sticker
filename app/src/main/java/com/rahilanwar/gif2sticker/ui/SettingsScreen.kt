@@ -11,7 +11,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,12 +109,12 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 116.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
-        // Clean editorial header without redundant app bar
+        // Editorial header + refined top app-version banner
         item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
                     text = "Settings",
                     style = MaterialTheme.typography.headlineMedium,
@@ -123,20 +122,21 @@ fun SettingsScreen(
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = StudioColors.Surface,
+                    border = BorderStroke(1.dp, StudioColors.Border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
                             painter = painterResource(R.drawable.ic_logo),
                             contentDescription = "Gif2Sticker",
                             modifier = Modifier
-                                .size(46.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(
@@ -145,7 +145,7 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = "Gif2Sticker",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = StudioColors.Ink,
                                 maxLines = 1
                             )
@@ -158,13 +158,16 @@ fun SettingsScreen(
                         }
                         Surface(
                             shape = CircleShape,
-                            color = StudioColors.SurfaceRaised
+                            color = StudioColors.EmeraldMuted
                         ) {
                             Text(
                                 text = "v$versionName",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                                color = StudioColors.InkSecondary,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = StudioColors.Emerald,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -172,26 +175,19 @@ fun SettingsScreen(
             }
         }
 
-        // Section 1: About & Support
-        item(key = "about") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsSectionHeader("Preferences & Support")
+        // Section 1: Preferences & Support
+        item(key = "preferences") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsSectionHeader("Preferences")
                 SettingsGroupCard {
                     SettingsRow(
                         icon = if (darkTheme) StudioIcons.Moon else StudioIcons.Sun,
                         title = "Dark mode",
-                        subtitle = if (darkTheme) "Graphite dark appearance" else "Clean light appearance",
+                        subtitle = if (darkTheme) "AMOLED dark appearance" else "Crisp light appearance",
                         trailingContent = {
-                            androidx.compose.material3.Switch(
+                            StudioToggleSwitch(
                                 checked = darkTheme,
-                                onCheckedChange = { onToggleTheme() },
-                                colors = androidx.compose.material3.SwitchDefaults.colors(
-                                    checkedThumbColor = StudioColors.OnEmerald,
-                                    checkedTrackColor = StudioColors.Emerald,
-                                    uncheckedThumbColor = StudioColors.InkSecondary,
-                                    uncheckedTrackColor = StudioColors.SurfaceRaised,
-                                    uncheckedBorderColor = StudioColors.Border
-                                )
+                                onCheckedChange = { onToggleTheme() }
                             )
                         },
                         onClick = onToggleTheme
@@ -200,7 +196,7 @@ fun SettingsScreen(
                     SettingsRow(
                         icon = StudioIcons.Help,
                         title = "How to use",
-                        subtitle = "4-step guide to creating sticker packs",
+                        subtitle = "Quick guide to creating sticker packs",
                         trailingIcon = if (showGuide) StudioIcons.ChevronDown else StudioIcons.ChevronRight,
                         onClick = { showGuide = !showGuide }
                     )
@@ -238,9 +234,9 @@ fun SettingsScreen(
             }
         }
 
-        // Section 2: Community (handles in subtitles so titles never truncate)
+        // Section 2: Community
         item(key = "community") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsSectionHeader("Community")
                 SettingsGroupCard {
                     SettingsRow(
@@ -276,9 +272,9 @@ fun SettingsScreen(
             }
         }
 
-        // Section 3: Feedback & Sharing
+        // Section 3: App info
         item(key = "more") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingsSectionHeader("App")
                 SettingsGroupCard {
                     SettingsRow(
@@ -303,7 +299,7 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 6.dp),
+                    .padding(top = 4.dp, bottom = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
@@ -314,8 +310,8 @@ fun SettingsScreen(
                 )
                 Text(
                     text = "Rahil Anwar · MIT License",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StudioColors.InkMuted.copy(alpha = 0.65f)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioColors.InkMuted.copy(alpha = 0.7f)
                 )
             }
         }
@@ -331,15 +327,16 @@ private fun SettingsSectionHeader(title: String) {
             letterSpacing = 0.2.sp
         ),
         color = StudioColors.InkMuted,
-        modifier = Modifier.padding(start = 6.dp)
+        modifier = Modifier.padding(start = 8.dp)
     )
 }
 
 @Composable
 private fun SettingsGroupCard(content: @Composable () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = StudioColors.Surface,
+        border = BorderStroke(1.dp, StudioColors.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -352,7 +349,7 @@ private fun SettingsGroupCard(content: @Composable () -> Unit) {
 private fun SettingsInsetDivider() {
     HorizontalDivider(
         color = StudioColors.BorderSubtle,
-        modifier = Modifier.padding(start = 66.dp, end = 16.dp)
+        modifier = Modifier.padding(start = 68.dp, end = 20.dp)
     )
 }
 
@@ -370,8 +367,8 @@ private fun SettingsRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .tactileClickable(pressedScale = 0.99f, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -397,7 +394,7 @@ private fun SettingsRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.SemiBold
                 ),
                 color = StudioColors.Ink,
                 maxLines = 1,
@@ -413,14 +410,14 @@ private fun SettingsRow(
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         if (trailingContent != null) {
             trailingContent()
         } else {
             Icon(
                 imageVector = trailingIcon,
                 contentDescription = null,
-                tint = StudioColors.InkMuted.copy(alpha = 0.65f),
+                tint = StudioColors.InkMuted.copy(alpha = 0.7f),
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -432,14 +429,14 @@ fun HowToUseContent(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp, top = 2.dp),
+            .padding(start = 18.dp, end = 18.dp, bottom = 16.dp, top = 2.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         val steps = listOf(
             "1" to ("Paste a link or import" to "Drop an X post link, direct .gif URL, or import from your device."),
-            "2" to ("Save or convert" to "Tap the download icon to save the GIF to Files, or tap Make to convert it into a WhatsApp sticker."),
+            "2" to ("Save or convert" to "Tap download to save the GIF, or tap Make to turn it into a sticker."),
             "3" to ("Collect 3 or more" to "WhatsApp packs need at least 3 animated or 3 static stickers."),
-            "4" to ("Add to WhatsApp" to "Open Library and tap Add to WhatsApp at the top.")
+            "4" to ("Add to WhatsApp" to "Open Library and tap Add to WhatsApp.")
         )
         steps.forEach { (num, pair) ->
             val (heading, desc) = pair
@@ -459,6 +456,7 @@ fun HowToUseContent(modifier: Modifier = Modifier) {
                         text = num,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum"
                         ),
                         color = StudioColors.Emerald
@@ -492,23 +490,21 @@ fun SupportCoffeeLink(
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "Built solo, free forever — no ads, no tracking.",
-            style = MaterialTheme.typography.bodySmall,
+            text = "Built solo, free forever · no ads or tracking.",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
             color = StudioColors.InkMuted
         )
         Surface(
             shape = CircleShape,
             color = StudioColors.Surface,
-            border = BorderStroke(1.dp, StudioColors.BorderSubtle),
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onClick)
+            border = BorderStroke(1.dp, StudioColors.Border),
+            modifier = Modifier.tactileClickable(onClick = onClick)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -516,14 +512,12 @@ fun SupportCoffeeLink(
                     imageVector = StudioIcons.Coffee,
                     contentDescription = null,
                     tint = StudioColors.Amber,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = "Buy me a coffee",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = StudioColors.InkSecondary,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = StudioColors.Ink,
                     maxLines = 1
                 )
                 Icon(

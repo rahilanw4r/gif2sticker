@@ -4,7 +4,6 @@ import android.widget.ImageView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,22 +13,23 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.sp
 import com.rahilanwar.gif2sticker.AnimatedStickerEngine
 import com.rahilanwar.gif2sticker.WebpInfo
 import com.rahilanwar.gif2sticker.data.MediaInspector
@@ -58,6 +59,7 @@ private enum class PreviewBackdrop(val label: String) {
     LIGHT("Light")
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StickerPreviewDialog(
     sticker: StickerItem,
@@ -71,191 +73,240 @@ fun StickerPreviewDialog(
     val info by produceState(initialValue = WebpInfo(), key1 = sticker.path) {
         value = withContext(Dispatchers.IO) { AnimatedStickerEngine.readWebpInfo(file) }
     }
-
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val withinBudget = sticker.size <= AnimatedStickerEngine.MAX_BYTES
 
-    Dialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = StudioColors.Surface,
+        contentColor = StudioColors.Ink,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(40.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(StudioColors.Border)
+            )
+        }
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.9f),
-            shape = RoundedCornerShape(22.dp),
-            color = StudioColors.Surface,
-            border = BorderStroke(1.dp, StudioColors.Border)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = sticker.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = if (sticker.animated) "Animated WebP sticker" else "Static WebP sticker",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = StudioColors.InkSecondary
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = StudioColors.InkSecondary)
-                    }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = sticker.name.substringBeforeLast('.').ifBlank { sticker.name },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = StudioColors.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (sticker.animated) "Animated WebP sticker" else "Static WebP sticker",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StudioColors.InkSecondary
+                    )
                 }
-
-                // Live sticker stage with selectable transparency backdrop
-                val stageModifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, StudioColors.Border, RoundedCornerShape(16.dp))
-
-                when (backdrop) {
-                    PreviewBackdrop.CHECKER -> CheckerboardBox(modifier = stageModifier) {
-                        LiveAnimatedPreview(
-                            file = file,
-                            contentScale = ImageView.ScaleType.FIT_CENTER,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp)
-                        )
-                    }
-                    PreviewBackdrop.DARK -> Box(
-                        modifier = stageModifier.background(Color(0xFF0A0B0D)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LiveAnimatedPreview(
-                            file = file,
-                            contentScale = ImageView.ScaleType.FIT_CENTER,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp)
-                        )
-                    }
-                    PreviewBackdrop.LIGHT -> Box(
-                        modifier = stageModifier.background(Color(0xFFF3F4F6)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LiveAnimatedPreview(
-                            file = file,
-                            contentScale = ImageView.ScaleType.FIT_CENTER,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(16.dp)
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = StudioColors.SurfaceRaised,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .tactileClickable(onClick = onDismiss)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = StudioColors.InkSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
+            }
 
-                // Backdrop switcher
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Live sticker stage with selectable transparency backdrop
+            val stageModifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(22.dp))
+                .border(1.dp, StudioColors.Border, RoundedCornerShape(22.dp))
+
+            when (backdrop) {
+                PreviewBackdrop.CHECKER -> CheckerboardBox(modifier = stageModifier) {
+                    LiveAnimatedPreview(
+                        file = file,
+                        contentScale = ImageView.ScaleType.FIT_CENTER,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp)
+                    )
+                }
+                PreviewBackdrop.DARK -> Box(
+                    modifier = stageModifier.background(Color(0xFF000000)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    PreviewBackdrop.entries.forEach { option ->
-                        val selected = option == backdrop
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) StudioColors.SurfaceHover else StudioColors.Canvas)
-                                .border(
-                                    1.dp,
-                                    if (selected) StudioColors.InkSecondary else StudioColors.BorderSubtle,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .clickable { backdrop = option }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                    LiveAnimatedPreview(
+                        file = file,
+                        contentScale = ImageView.ScaleType.FIT_CENTER,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp)
+                    )
+                }
+                PreviewBackdrop.LIGHT -> Box(
+                    modifier = stageModifier.background(Color(0xFFF5F5F7)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    LiveAnimatedPreview(
+                        file = file,
+                        contentScale = ImageView.ScaleType.FIT_CENTER,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp)
+                    )
+                }
+            }
+
+            // Full-pill backdrop switcher
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PreviewBackdrop.entries.forEach { option ->
+                    val selected = option == backdrop
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) StudioColors.Primary else StudioColors.SurfaceRaised,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .tactileClickable { backdrop = option }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = option.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (selected) StudioColors.Ink else StudioColors.InkMuted
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (selected) StudioColors.OnPrimary else StudioColors.InkSecondary
                             )
                         }
                     }
                 }
+            }
 
-                // Spec readout strip
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = StudioColors.Canvas,
-                    border = BorderStroke(1.dp, StudioColors.BorderSubtle),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        SpecCell(
-                            label = "Canvas",
-                            value = if (info.width > 0) "${info.width}×${info.height}" else "512×512"
-                        )
-                        SpecCell(
-                            label = "Size",
-                            value = MediaInspector.formatBytes(sticker.size),
-                            valueColor = if (withinBudget) StudioColors.Emerald else StudioColors.Danger
-                        )
-                        SpecCell(
-                            label = "Frames",
-                            value = if (sticker.animated) "${info.frameCount.coerceAtLeast(2)}" else "1"
-                        )
-                    }
-                }
-
-                // Action row
+            // Spec readout strip
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = StudioColors.SurfaceRaised,
+                border = BorderStroke(1.dp, StudioColors.BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    OutlinedButton(
-                        onClick = onDelete,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, StudioColors.Border),
-                        modifier = Modifier.size(48.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
-                    ) {
+                    SpecCell(
+                        label = "Canvas",
+                        value = if (info.width > 0) "${info.width}×${info.height}" else "512×512"
+                    )
+                    SpecCell(
+                        label = "Size",
+                        value = MediaInspector.formatBytes(sticker.size),
+                        valueColor = if (withinBudget) StudioColors.Emerald else StudioColors.Danger
+                    )
+                    SpecCell(
+                        label = "Frames",
+                        value = if (sticker.animated) "${info.frameCount.coerceAtLeast(2)}" else "1"
+                    )
+                }
+            }
+
+            // Balanced full-pill action buttons (soft destructive red tint for delete)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = StudioColors.DangerSurface,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .tactileClickable(onClick = onDelete)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "Delete sticker",
                             tint = StudioColors.Danger,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    OutlinedButton(
-                        onClick = onSave,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, StudioColors.Border),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = StudioColors.SurfaceRaised,
+                    border = BorderStroke(1.dp, StudioColors.Border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .tactileClickable(onClick = onSave)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(StudioIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = StudioColors.Ink)
+                        Icon(
+                            StudioIcons.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = StudioColors.Ink
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text("Save", color = StudioColors.Ink)
+                        Text(
+                            text = "Save",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = StudioColors.Ink
+                        )
                     }
-                    Button(
-                        onClick = onShare,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = StudioColors.Primary,
-                            contentColor = StudioColors.OnPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = StudioColors.Emerald,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .tactileClickable(onClick = onShare)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = StudioColors.OnEmerald
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text("Share")
+                        Text(
+                            text = "Share",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = StudioColors.OnEmerald
+                        )
                     }
                 }
             }
@@ -272,13 +323,17 @@ private fun SpecCell(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = StudioColors.InkMuted
         )
         Spacer(Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum"
+            ),
             color = valueColor
         )
     }
@@ -333,4 +388,3 @@ fun LiveAnimatedPreview(
         modifier = modifier
     )
 }
-
