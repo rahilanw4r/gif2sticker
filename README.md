@@ -128,3 +128,7 @@ Contributions are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 Third-party libraries are credited in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).  
 Licensed under the [MIT License](LICENSE).
+
+---
+
+<p align="center">Built by <a href="https://github.com/rahilanw4r">Rahil Anwar</a> · <a href="https://github.com/rahilanw4r?tab=repositories">More projects</a></p>
