@@ -1,6 +1,7 @@
+<h1 align="center"><img src=".github/assets/header.svg" width="100%" alt="Gif2Sticker: GIFs and videos into stickers" /></h1>
+
 <div align="center">
 
-# Gif2Sticker
 
 **Turn X GIFs, videos & photos into smooth WhatsApp stickers.**
 
@@ -17,6 +18,22 @@ Free, open-source, local-first Android app — no accounts, no ads, no tracking.
 </div>
 
 ---
+
+## Start here
+
+**Use it**
+
+1. Download the APK from the [latest release](https://github.com/rahilanw4r/gif2sticker/releases/latest).
+2. Open it and allow installs from your browser if Android asks.
+3. Pick a GIF, video or photo and add the sticker pack to WhatsApp.
+
+**Get the code**
+
+```bash
+git clone https://github.com/rahilanw4r/gif2sticker.git
+cd gif2sticker
+./gradlew assembleDebug   # on Windows: gradlew.bat assembleDebug
+```
 
 ## Features
 
@@ -129,6 +146,4 @@ Contributions are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Third-party libraries are credited in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).  
 Licensed under the [MIT License](LICENSE).
 
----
-
-<p align="center">Built by <a href="https://github.com/rahilanw4r">Rahil Anwar</a> · <a href="https://github.com/rahilanw4r?tab=repositories">More projects</a></p>
+<p align="center"><img src=".github/assets/footer.svg" width="100%" alt="Made by Rahil Anwar" /></p>
