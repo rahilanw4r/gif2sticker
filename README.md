@@ -32,7 +32,7 @@ Free, open-source, local-first Android app — no accounts, no ads, no tracking.
 ```bash
 git clone https://github.com/rahilanw4r/gif2sticker.git
 cd gif2sticker
-./gradlew assembleDebug   # on Windows: gradlew.bat assembleDebug
+gradle assembleDebug   # needs Gradle installed
 ```
 
 ## Features
